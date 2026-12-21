@@ -10,3 +10,4 @@ new_*.txt
 *.save
 *.save.*
 themes.zip
+feeds_cache_*.json

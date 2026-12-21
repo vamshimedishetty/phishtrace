@@ -2,7 +2,8 @@
 # opened in the browser at http://localhost:8090).
 #
 # Pages: Home dashboard - Run a scan - Check a link - Email & SMS
-# Analysis - Watchlist - Results - Report & takedown pack.
+# Analysis - Threat feeds (CT logs + OpenPhish) - Watchlist -
+# Results - Report & takedown pack.
 # API: GET /api/check?domain=example.com  (JSON verdict)
 #
 # Uses only Python's built-in web server - nothing extra to install.
@@ -22,6 +23,8 @@ import os
 import re
 import threading
 import time
+import urllib.error
+import urllib.request
 from collections import Counter
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -291,6 +294,11 @@ main.polished .empty-state { max-width: 720px; }
   main.polished .sample-row { grid-template-columns: 1fr; }
   main.polished .filter-count { margin-left: 0; }
 }
+main.polished .chip-source-ct { background: #dbeafe; color: #1e40af; }
+main.polished .chip-source-openphish { background: #fee2e2; color: #991b1b; }
+main.polished .chip-source-generated { background: #dcfce7; color: #166534; }
+main.polished .source-badges { display: flex; gap: 5px; flex-wrap: wrap; }
+main.polished .feed-url { word-break: break-all; font-size: 12.5px; }
 @media print {
   main.polished .toolbar, main.polished .sample-row, main.polished .filterbar { display: none !important; }
   main.polished .panel, main.polished .tablewrap, main.polished .card { box-shadow: none; }
@@ -309,7 +317,7 @@ def layout(title, body, polished=False):
 <style>{CSS}</style></head><body>
 <div class="topbar">
 <header><h1>~/phish<span class="accent">trace</span></h1><span>Automated Footprinting &amp; ML-Based Detection of Look-Alike Phishing Domains</span></header>
-<nav><a href="/">Home</a><a href="/run">Run a scan</a><a href="/check">Check a link</a><a href="/message">Email &amp; SMS</a><a href="/watchlist">Watchlist</a></nav>
+<nav><a href="/">Home</a><a href="/run">Run a scan</a><a href="/check">Check a link</a><a href="/message">Email &amp; SMS</a><a href="/feeds">Threat feeds</a><a href="/watchlist">Watchlist</a></nav>
 </div>
 <main{' class="polished"' if polished else ''}>{body}</main>
 <footer>Passive only: public DNS + WHOIS + URL-text ML scoring. Suspect sites are never visited.
@@ -820,6 +828,360 @@ for sender mismatch, and gives a plain-language verdict. Nothing is visited.</p>
 </div>
 {result}"""
     return layout("Email & SMS analysis", body, polished=True)
+
+
+# ----------------------------------------------------------------------
+# Threat feeds: Certificate Transparency (crt.sh) + OpenPhish, combined
+# with our own generated look-alike variants into one candidate pool.
+#   Generated  - names we predict (one-letter variants of the brand)
+#   CT         - new HTTPS certificates for look-alike names, from the
+#                public Certificate Transparency register (crt.sh).
+#                Early warning: often visible before a campaign starts.
+#   OpenPhish  - real phishing URLs reported by the community feed.
+#                Confirmation: attacks already seen in the wild.
+# Passive only: feed text and certificate records are read; suspect
+# sites are NEVER visited. Results are cached per brand so an offline
+# demo still shows the last fetched data, labelled with its timestamp.
+FEED_CACHE_TTL = 6 * 3600  # seconds; crt.sh rate-limits heavy querying
+FEED_LIMIT = 200           # max rows kept per external source
+
+def _fetch_text(url, timeout=15):
+    req = urllib.request.Request(
+        url, headers={"User-Agent": "PhishTrace/7 (passive brand monitoring)",
+                      "Accept": "application/json, text/plain, */*"})
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        return resp.read().decode("utf-8", "replace")
+
+def _brand_parts(brand):
+    """'https://www.icicibank.com/x' -> ('icicibank.com', 'icicibank')."""
+    b = (brand or "").strip().lower()
+    b = re.sub(r"^https?://", "", b).split("/")[0].split("?")[0]
+    b = b[4:] if b.startswith("www.") else b
+    b = re.sub(r"[^a-z0-9.-]", "", b).strip(".-")
+    if b and "." not in b:
+        b += ".com"
+    token = re.sub(r"[^a-z0-9]", "", b.split(".")[0]) if b else ""
+    return b, token
+
+def _feed_domain_match(host, brand, token):
+    """True if host looks like it targets the brand: contains the brand
+    token, or its registrable label is within edit distance 2. The
+    official brand domain and its subdomains never match."""
+    host = (host or "").lower().strip().strip(".")
+    if host.startswith("*."):
+        host = host[2:]
+    if not host or "." not in host:
+        return False
+    if host == brand or host.endswith("." + brand):
+        return False
+    if registrable_domain(host) == brand:
+        return False
+    if token and token in re.sub(r"[^a-z0-9]", "", host):
+        return True
+    label = registrable_domain(host).split(".")[0]
+    try:
+        return bool(token) and pt.edit_distance(token, label) <= 2
+    except Exception:
+        return False
+
+def parse_ct_entries(entries, brand, token):
+    """crt.sh JSON list -> {domain: {issuer, not_before}} unique domains."""
+    out = {}
+    for e in entries or []:
+        if not isinstance(e, dict):
+            continue
+        names = []
+        for field in ("name_value", "common_name"):
+            for n in str(e.get(field) or "").splitlines():
+                n = n.strip().lower()
+                if n and n not in names:
+                    names.append(n)
+        for host in names:
+            clean = host[2:] if host.startswith("*.") else host
+            if not _feed_domain_match(clean, brand, token):
+                continue
+            dom = registrable_domain(clean)
+            rec = {"domain": dom, "host": clean,
+                   "issuer": str(e.get("issuer_name") or "").strip(),
+                   "not_before": str(e.get("not_before") or "")[:10]}
+            # Keep the most recent certificate seen for the domain.
+            if dom not in out or rec["not_before"] > out[dom]["not_before"]:
+                out[dom] = rec
+    rows = sorted(out.values(), key=lambda r: r["not_before"], reverse=True)
+    return rows[:FEED_LIMIT]
+
+def parse_openphish(text, brand, token):
+    """OpenPhish feed.txt lines -> {domain: {url, host}} unique domains.
+    URL text only - nothing is visited."""
+    out = {}
+    for line in (text or "").splitlines():
+        url = line.strip()
+        if not url:
+            continue
+        host = (urlparse(url if "://" in url else "http://" + url).hostname
+                or "").lower()
+        if not _feed_domain_match(host, brand, token):
+            continue
+        dom = registrable_domain(host)
+        if dom not in out:
+            out[dom] = {"domain": dom, "host": host, "url": url, "count": 1}
+        else:
+            out[dom]["count"] += 1
+    return sorted(out.values(), key=lambda r: r["domain"])[:FEED_LIMIT]
+
+def _generated_domains(brand, token):
+    """Same candidate generation as a scan: variants + alternate TLDs."""
+    suffix = brand.partition(".")[2] or "com"
+    out = {}
+    try:
+        variants = pt.generate_variants(token)
+    except Exception:
+        variants = {}
+    for v, trick in sorted(variants.items()):
+        out[f"{v}.{suffix}"] = trick
+    for alt in ("com", "in", "co", "net", "org"):
+        if alt != suffix:
+            out[f"{token}.{alt}"] = "same name, different ending"
+    out.pop(brand, None)
+    return out
+
+def _feeds_cache_path(token):
+    safe = re.sub(r"[^a-z0-9]", "", token or "")
+    return os.path.join(BASE, f"feeds_cache_{safe}.json")
+
+def collect_feeds(brand, refresh=False):
+    """Merge Generated + CT + OpenPhish into one deduped candidate pool.
+    Returns (rows, meta). Live fetch first (unless fresh cache), cache
+    fallback offline, honest notes either way."""
+    brand, token = _brand_parts(brand)
+    # Attackers often drop the generic suffix: icicibank.com is imitated
+    # as icici-verify.xyz, so feeds are searched with the distinctive
+    # part (icici) while generation keeps the full brand name.
+    search_token = token
+    for suffix in ("bank", "finance", "financial", "online", "official"):
+        if token.endswith(suffix) and len(token) - len(suffix) >= 3:
+            search_token = token[:-len(suffix)]
+            break
+    meta = {"brand": brand, "token": token, "search_token": search_token, "notes": [], "fetched_at": "",
+            "from_cache": False, "ct": 0, "openphish": 0, "generated": 0}
+    if not token:
+        meta["notes"].append("Type a brand domain, e.g. icicibank.com.")
+        return [], meta
+    cache_path = _feeds_cache_path(token)
+    cache = {}
+    if os.path.exists(cache_path):
+        try:
+            with open(cache_path) as f:
+                cache = json.load(f)
+        except Exception:
+            cache = {}
+    ct_rows = cache.get("ct") or []
+    op_rows = cache.get("openphish") or []
+    cache_age = time.time() - float(cache.get("fetched_epoch") or 0)
+    if cache and not refresh and cache_age < FEED_CACHE_TTL:
+        meta["from_cache"] = True
+        meta["fetched_at"] = cache.get("fetched_at", "")
+        meta["notes"].append(
+            f"Showing cached feed data from {meta['fetched_at']} "
+            f"(cache refreshes after 6 hours, or use Refresh now). "
+            f"crt.sh rate-limits frequent queries.")
+    else:
+        errors = []
+        try:
+            raw = _fetch_text(
+                f"https://crt.sh/?q=%25{quote(search_token)}%25&output=json")
+            ct_rows = parse_ct_entries(json.loads(raw), brand, search_token)
+        except Exception as e:
+            errors.append(f"Certificate Transparency (crt.sh) fetch "
+                          f"failed: {e}")
+        try:
+            op_rows = parse_openphish(
+                _fetch_text("https://openphish.com/feed.txt"), brand, search_token)
+        except Exception as e:
+            errors.append(f"OpenPhish feed fetch failed: {e}")
+        if errors and cache:
+            meta["from_cache"] = True
+            meta["fetched_at"] = cache.get("fetched_at", "")
+            meta["notes"].append(
+                "Live fetch problem (" + "; ".join(errors) + "). Showing "
+                f"cached data from {meta['fetched_at']} instead.")
+            ct_rows = cache.get("ct") or ct_rows
+            op_rows = cache.get("openphish") or op_rows
+        elif errors:
+            meta["notes"].append(
+                "Live fetch problem (" + "; ".join(errors) + "). No cached "
+                "data yet - check the internet connection and retry. "
+                "Generated variants below still work offline.")
+        else:
+            meta["fetched_at"] = datetime.now(timezone.utc).strftime(
+                "%Y-%m-%d %H:%M UTC")
+            try:
+                with open(cache_path, "w") as f:
+                    json.dump({"brand": brand, "fetched_at": meta["fetched_at"],
+                               "fetched_epoch": time.time(),
+                               "ct": ct_rows, "openphish": op_rows}, f)
+            except Exception:
+                pass
+    generated = _generated_domains(brand, token)
+    pool = {}
+    def _row(dom):
+        return pool.setdefault(dom, {"domain": dom, "sources": [],
+                                     "issuer": "", "not_before": "",
+                                     "url": "", "url_count": 0, "trick": ""})
+    for dom, trick in generated.items():
+        r = _row(dom)
+        r["sources"].append("Generated")
+        r["trick"] = trick
+    for rec in ct_rows:
+        r = _row(rec["domain"])
+        if "CT" not in r["sources"]:
+            r["sources"].append("CT")
+        r["issuer"], r["not_before"] = rec.get("issuer", ""), rec.get("not_before", "")
+    for rec in op_rows:
+        r = _row(rec["domain"])
+        if "OpenPhish" not in r["sources"]:
+            r["sources"].append("OpenPhish")
+        r["url"], r["url_count"] = rec.get("url", ""), rec.get("count", 1)
+    model, features_order, _err = get_model()
+    rows = list(pool.values())
+    for r in rows:
+        prob = None
+        if model is not None:
+            try:
+                prob = pt.ml_score(model, features_order,
+                                   r["url"] or f"https://{r['domain']}", token)
+            except Exception:
+                prob = None
+        r["ml_prob"] = prob
+        # Real-world sightings first, then newest certificates, then ML.
+        r["_sort"] = (0 if "OpenPhish" in r["sources"] else
+                      1 if "CT" in r["sources"] else 2,
+                      r["domain"])
+    rows.sort(key=lambda r: r["_sort"])
+    meta.update({"ct": len(ct_rows), "openphish": len(op_rows),
+                 "generated": len(generated), "combined": len(rows)})
+    return rows, meta
+
+FEEDS_JS = """
+<script>
+var activeSource = "";
+function applySourceFilter() {
+    var rows = document.querySelectorAll('#feedstable tbody tr');
+    var shown = 0;
+    rows.forEach(function(r) {
+        var show = !activeSource ||
+            (' ' + r.getAttribute('data-sources') + ' ')
+                .indexOf(' ' + activeSource + ' ') !== -1;
+        r.style.display = show ? '' : 'none';
+        if (show) { shown++; }
+    });
+    document.querySelectorAll('.filter-chip[data-source]').forEach(function(c) {
+        var on = c.getAttribute('data-source') === activeSource;
+        c.classList.toggle('active', on);
+        c.setAttribute('aria-pressed', on ? 'true' : 'false');
+    });
+    var fc = document.getElementById('feeds-count');
+    if (fc) { fc.textContent = 'Showing ' + shown + ' of ' + rows.length + ' domains'; }
+}
+function filterSource(src) {
+    activeSource = (src && activeSource !== src) ? src : "";
+    applySourceFilter();
+}
+applySourceFilter();
+</script>
+"""
+
+def page_feeds(brand="", refresh=False):
+    brand_clean, token = _brand_parts(brand)
+    form = f"""
+<div class="panel form-panel">
+<h2>Threat feeds</h2>
+<p>Real-world sources combined with our own generation. <b>Generated</b> =
+look-alike names we predict. <b>CT</b> = new HTTPS certificates for
+look-alike names in the public Certificate Transparency register (crt.sh) -
+early warning, often before a campaign. <b>OpenPhish</b> = real phishing
+URLs already reported to the community feed - attacks seen in the wild.
+Feed text only; suspect sites are never visited.</p>
+<form method="get" action="/feeds">
+<input type="text" name="brand" placeholder="e.g. icicibank.com"
+ value="{esc(brand_clean)}" required>
+<button type="submit">Check feeds</button>
+</form>
+</div>"""
+    if not token:
+        return layout("Threat feeds", form, polished=True)
+    rows, meta = collect_feeds(brand_clean, refresh=refresh)
+    notes = "".join(f"<li>{esc(n)}</li>" for n in meta["notes"])
+    notes += ("<li>Limits, honestly: CT only sees domains that got an HTTPS "
+              "certificate; crt.sh can be slow or rate-limit queries. The "
+              "free OpenPhish feed is a sample of reported URLs, not every "
+              "phishing site. A listing is evidence to review, not proof "
+              "of guilt - ML% is a pattern probability.</li>")
+    cards = "".join(
+        f'<div class="card"><b>{v}</b><small>{esc(k)}</small></div>'
+        for k, v in [("Combined domains", meta["combined"]),
+                     ("CT certificates", meta["ct"]),
+                     ("OpenPhish reports", meta["openphish"]),
+                     ("Generated variants", meta["generated"])])
+    chips = "".join(
+        f'<button type="button" class="filter-chip" data-source="{esc(src)}" '
+        f'aria-pressed="false" onclick="filterSource(\'{esc(src)}\')">'
+        f'{esc(label)} <span class="fcount">({count})</span></button>'
+        for src, label, count in
+        [("", "All", meta["combined"]), ("CT", "CT", meta["ct"]),
+         ("OpenPhish", "OpenPhish", meta["openphish"]),
+         ("Generated", "Generated", meta["generated"])])
+    badge_cls = {"CT": "chip-source-ct", "OpenPhish": "chip-source-openphish",
+                 "Generated": "chip-source-generated"}
+    trs = ""
+    for r in rows:
+        badges = "".join(
+            f'<span class="chip {badge_cls[s]}">{esc(s)}</span>'
+            for s in r["sources"])
+        detail = []
+        if "CT" in r["sources"]:
+            detail.append("Certificate: " + esc(r["not_before"] or "date unknown")
+                          + (" - " + esc(r["issuer"]) if r["issuer"] else ""))
+        if "OpenPhish" in r["sources"]:
+            extra = (f" (+{r['url_count'] - 1} more URLs)"
+                     if r["url_count"] > 1 else "")
+            detail.append(f'Reported URL: <span class="feed-url">'
+                          f'{esc(r["url"])}</span>{esc(extra)}')
+        if r["trick"]:
+            detail.append("Generated: " + esc(r["trick"]))
+        pct = ml_percent(r["ml_prob"])
+        ml_cell = "-" if pct is None else (
+            f"{pct}%<div class='mlbar'><div style='width:{pct}%'></div></div>")
+        trs += (f'<tr data-sources="{esc(" ".join(r["sources"]))}">'
+                f'<td>{esc(r["domain"])}</td>'
+                f'<td><div class="source-badges">{badges}</div></td>'
+                f'<td>{"<br>".join(detail) or "-"}</td>'
+                f'<td class="num">{ml_cell}</td></tr>')
+    fetched = (f" Feed data: {esc(meta['fetched_at'])}"
+               f"{' (cached)' if meta['from_cache'] else ''}."
+               if meta["fetched_at"] else "")
+    body = f"""{form}
+<h2>Combined pool - {esc(brand_clean)}</h2>
+<p class="note">One deduped list: a domain found by two sources carries
+both badges - that overlap is the strongest signal.{fetched}
+<a href="/feeds?brand={esc(brand_clean)}&amp;refresh=1">Refresh now</a></p>
+<div class="cards">{cards}</div>
+<div class="filterbar">
+<span class="filter-label">Filter by source:</span>
+<div class="filter-chips">{chips}
+<span class="filter-count" id="feeds-count"></span></div>
+</div>
+<div class="tablewrap">
+<table id="feedstable">
+<thead><tr><th>Domain</th><th>Source</th><th>Evidence</th>
+<th class="num">ML prob.</th></tr></thead>
+<tbody>{trs}</tbody>
+</table>
+</div>
+<h3>Notes and limits</h3>
+<div class="panel"><ul>{notes}</ul></div>
+{FEEDS_JS}"""
+    return layout("Threat feeds", body, polished=True)
 
 # ----------------------------------------------------------------------
 FILTER_JS = """
@@ -1689,6 +2051,9 @@ class Handler(BaseHTTPRequestHandler):
                 self._send(page_message(SAMPLE_EMAIL_GENUINE, "ICICI Bank <alerts@icicibank.com>", analyse=False))
             else:
                 self._send(page_message())
+        elif u.path == "/feeds":
+            self._send(page_feeds(brand,
+                                  refresh=q.get("refresh", [""])[0] == "1"))
         elif u.path == "/watchlist":
             self._send(page_watchlist())
         elif u.path == "/api/check":
