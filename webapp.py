@@ -1194,12 +1194,45 @@ def make_pdf_report(brand, rows):
             y[0] -= 16
             ensure(16)
             text(X0, y[0], f"+{len(actionable) - len(shown)} more HIGH/MEDIUM "
-                           f"domains in the CSV export and blocklist.",
+                           f"domains in the blocklist below and CSV export.",
                  9, True, EMERALD2)
             y[0] -= 14
     else:
         para("No HIGH or MEDIUM domains need takedown action from this scan.")
     y[0] -= 8
+
+    # Blocklist appendix: every actionable domain, deployable as-is.
+    ensure(90)
+    heading("Blocklist (deployable)")
+    para("All HIGH and MEDIUM look-alike domains from this scan, in hosts / "
+         "Pi-hole format. Paste the hosts entries into /etc/hosts or a "
+         "Pi-hole blocklist so users on managed networks cannot reach "
+         "these domains. Review before deploying - ML risk is an "
+         "indicator, not proof.")
+    if actionable:
+        bcols = [170, 80, 261]
+        blabels = ["Domain", "Risk", "Hosts entry"]
+        table_header(bcols, blabels)
+        for i, r in enumerate(actionable):
+            if y[0] - 16 < 56:
+                new_page()
+                heading("Blocklist (continued)")
+                table_header(bcols, blabels)
+            top = y[0]
+            table_row(bcols, [
+                r["candidate_domain"],
+                ("", INK, False),
+                f"0.0.0.0 {r['candidate_domain']}",
+            ], shade=(i % 2 == 1))
+            px = X0 + bcols[0] + 6
+            label = r["final_risk"]
+            pw = min(bcols[1] - 12, 14 + len(label) * 5.6)
+            ops.append(("rect", px, top - 14, pw, 12, RISK_BG[label]))
+            ops.append(("box", px, top - 14, pw, 12, RISK_RGB[label]))
+            text(px + 6, top - 10.5, label, 8, True, RISK_RGB[label])
+    else:
+        para("No HIGH/MEDIUM domains to block from this scan.")
+    y[0] -= 16
     para("Method note: passive only - public DNS + WHOIS + URL-text ML "
          "scoring. Suspect sites were not visited. A human reviews evidence "
          "before any complaint is filed.")
