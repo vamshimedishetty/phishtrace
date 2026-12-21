@@ -69,17 +69,17 @@ body { font-family: "JetBrains Mono", "DejaVu Sans Mono", "Cascadia Code",
        background: linear-gradient(180deg, #eef7f1 0, #f7faf8 260px, #f7faf8 100%); }
 .topbar { background: rgba(255,255,255,.92); border-bottom: 1px solid #dfe9e2;
           position: sticky; top: 0; z-index: 5; backdrop-filter: blur(6px); }
-header { padding: 18px 28px 4px; max-width: 1180px; margin: 0 auto; }
+header { padding: 18px 28px 4px; max-width: min(1480px, 94vw); margin: 0 auto; }
 header h1 { margin: 0; font-size: 25px; font-weight: 800; display: inline;
             letter-spacing: -0.5px; }
 header h1 .accent { color: #059669; }
 header > span { color: #5f7268; font-size: 12.5px; margin-left: 14px; }
-nav { padding: 8px 28px 14px; max-width: 1180px; margin: 0 auto;
+nav { padding: 8px 28px 14px; max-width: min(1480px, 94vw); margin: 0 auto;
       display: flex; gap: 8px; flex-wrap: wrap; }
 nav a { color: #40534a; text-decoration: none; font-size: 13.5px;
         padding: 6px 13px; border-radius: 999px; border: 1px solid transparent; }
 nav a:hover { color: #047857; border-color: #a7e8c9; background: #ecfdf5; }
-main { padding: 28px; max-width: 1180px; margin: 0 auto 40px; }
+main { padding: 28px; max-width: min(1480px, 94vw); margin: 0 auto 40px; }
 h2 { font-size: 20px; font-weight: 800; margin: 30px 0 12px; }
 h2:first-child { margin-top: 0; }
 h2::before { content: "> "; color: #059669; }
@@ -190,7 +190,7 @@ button.ghost:hover, .btn.ghost:hover { border-color: #059669; color: #047857; ba
 .verdict .big { font-size: 30px; font-weight: 800; }
 .msgpreview { background: #ffffff; border: 1px solid #e2ebe5; border-radius: 14px;
               padding: 16px 18px; white-space: pre-wrap; word-break: break-word; }
-footer { max-width: 1180px; margin: 0 auto; padding: 0 28px 28px;
+footer { max-width: min(1480px, 94vw); margin: 0 auto; padding: 0 28px 28px;
          color: #64766c; font-size: 12.5px; }
 @media (max-width: 640px) { main { padding: 18px; } header, nav { padding-left: 18px; padding-right: 18px; }
   .barrow { grid-template-columns: 105px 1fr 38px; } }
