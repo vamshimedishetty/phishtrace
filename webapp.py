@@ -1013,7 +1013,7 @@ def collect_feeds(brand, refresh=False):
         ct_failed = op_failed = False
         try:
             raw = _fetch_text(
-                f"https://crt.sh/?q=%25{quote(token)}%25&output=json")
+                f"https://crt.sh/?q={quote(token)}&output=json")
             ct_rows = parse_ct_entries(json.loads(raw), brand, token)
             ct_ok = True
         except Exception:
