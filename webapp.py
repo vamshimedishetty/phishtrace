@@ -194,12 +194,85 @@ footer { max-width: 1180px; margin: 0 auto; padding: 0 28px 28px;
          color: #64766c; font-size: 12.5px; }
 @media (max-width: 640px) { main { padding: 18px; } header, nav { padding-left: 18px; padding-right: 18px; }
   .barrow { grid-template-columns: 105px 1fr 38px; } }
+
+/* --- Light polish, non-Home pages only (main.polished) --- */
+main.polished { padding-top: 24px; }
+main.polished h2 { font-size: 21px; letter-spacing: -0.2px; margin: 28px 0 10px; }
+main.polished h2:first-child { margin-top: 0; }
+main.polished h3 { font-size: 14px; text-transform: uppercase; letter-spacing: .05em;
+                   color: #40534a; margin: 22px 0 10px; }
+main.polished p { max-width: 92ch; }
+main.polished .panel, main.polished .scorecard, main.polished .msgpreview {
+  border-color: #d5e0d8; border-radius: 12px;
+  box-shadow: 0 1px 2px rgba(23,32,27,.05), 0 4px 14px rgba(23,32,27,.04); }
+main.polished .form-panel { max-width: 860px; }
+main.polished .form-panel h2 { margin-top: 0; }
+main.polished .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); }
+main.polished .card { border-color: #d5e0d8; border-radius: 12px; padding: 14px 16px;
+  box-shadow: 0 1px 2px rgba(23,32,27,.05), 0 4px 14px rgba(23,32,27,.04); }
+main.polished .card:hover { transform: none; box-shadow: 0 4px 14px rgba(23,32,27,.09); }
+main.polished .card .card-ctx { display: block; margin-top: 5px; font-size: 12px; color: #64766c; }
+main.polished .barrow { grid-template-columns: 150px 1fr 74px; }
+main.polished .barrow b { text-align: right; font-variant-numeric: tabular-nums; }
+main.polished .toolbar { position: sticky; top: 104px; z-index: 4; background: #ffffff;
+  border: 1px solid #d5e0d8; border-radius: 12px; padding: 12px 14px;
+  box-shadow: 0 1px 2px rgba(23,32,27,.05), 0 4px 14px rgba(23,32,27,.04); }
+main.polished .tablewrap { border-color: #d5e0d8; border-radius: 12px; max-height: 72vh;
+  overflow: auto; box-shadow: 0 1px 2px rgba(23,32,27,.05), 0 4px 14px rgba(23,32,27,.04); }
+main.polished table { min-width: 820px; font-variant-numeric: tabular-nums; }
+main.polished table.compact { min-width: 640px; }
+main.polished thead th { position: sticky; top: 0; z-index: 2; background: #f0f5f2;
+  padding: 11px 14px; border-bottom: 1px solid #d5e0d8; }
+main.polished tbody td { padding: 11px 14px; border-bottom: 1px solid #e8efea; }
+main.polished tbody tr:nth-child(even) td { background: #fafcfa; }
+main.polished tbody tr:hover td { background: #e7f4ee; }
+main.polished td.num, main.polished th.num { text-align: right; font-variant-numeric: tabular-nums; }
+main.polished td.num .mlbar { margin-left: auto; }
+main.polished .chip { border: 1px solid rgba(20,32,26,.10); padding: 3px 10px; letter-spacing: .02em; }
+main.polished input[type=text], main.polished textarea {
+  border-color: #c9d8ce; border-radius: 9px; min-height: 44px; }
+main.polished input[type=text]:focus, main.polished textarea:focus {
+  outline: 2px solid #cde9da; border-color: #059669; }
+main.polished button, main.polished .btn { border-radius: 9px; min-height: 42px;
+  display: inline-flex; align-items: center; box-shadow: none; }
+main.polished button.ghost, main.polished .btn.ghost { border-color: #d5e0d8; }
+main.polished a:focus-visible, main.polished button:focus-visible,
+main.polished .btn:focus-visible, main.polished input:focus-visible,
+main.polished textarea:focus-visible, main.polished .card:focus-visible {
+  outline: 2px solid #059669; outline-offset: 2px; }
+main.polished .sample-row { display: flex; gap: 8px; flex-wrap: wrap; margin: 14px 0; }
+main.polished .form-actions { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; margin-top: 14px; }
+main.polished .verdict { border-radius: 12px; box-shadow: 0 1px 2px rgba(23,32,27,.08); }
+main.polished .verdict.safe { background: #166534; }
+main.polished .verdict.suspicious { background: #9a3412; }
+main.polished .verdict.phishing { background: #991b1b; }
+main.polished .scorecard ul, main.polished .panel ul { margin: 8px 0; padding-left: 20px; }
+main.polished .scorecard li, main.polished .panel li { margin: 6px 0; }
+main.polished .term { border-radius: 12px; box-shadow: 0 4px 14px rgba(23,32,27,.14); }
+main.polished .empty-state { max-width: 720px; }
+@media (max-width: 860px) {
+  main.polished .toolbar { position: static; }
+  main.polished .barrow { grid-template-columns: 105px 1fr 62px; }
+  main.polished table { min-width: 680px; }
+  main.polished input[type=text] { width: 100% !important; }
+}
+@media (max-width: 640px) {
+  main.polished { padding: 18px 14px 32px; }
+  main.polished .cards { grid-template-columns: repeat(2, 1fr); }
+  main.polished .form-panel { padding: 16px; }
+  main.polished .toolbar .btn, main.polished .toolbar button { flex: 1 1 auto; justify-content: center; }
+}
+@media print {
+  main.polished .toolbar, main.polished .sample-row { display: none !important; }
+  main.polished .panel, main.polished .tablewrap, main.polished .card { box-shadow: none; }
+  main.polished .tablewrap { max-height: none; overflow: visible; }
+}
 """
 
 def esc(x):
     return html.escape(str(x if x is not None else ""))
 
-def layout(title, body):
+def layout(title, body, polished=False):
     return f"""<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -209,7 +282,7 @@ def layout(title, body):
 <header><h1>~/phish<span class="accent">trace</span></h1><span>Automated Footprinting &amp; ML-Based Detection of Look-Alike Phishing Domains</span></header>
 <nav><a href="/">Home</a><a href="/run">Run a scan</a><a href="/check">Check a link</a><a href="/message">Email &amp; SMS</a><a href="/watchlist">Watchlist</a></nav>
 </div>
-<main>{body}</main>
+<main{' class="polished"' if polished else ''}>{body}</main>
 <footer>Passive only: public DNS + WHOIS + URL-text ML scoring. Suspect sites are never visited.
 ML output is a probability, not proof - a human reviews before any complaint is filed.</footer>
 </body></html>"""
@@ -257,26 +330,29 @@ def counts_of(rows):
     c = Counter(r.get("final_risk", "") for r in rows)
     return {k: c.get(k, 0) for k in RISK_KEYS}
 
-def bar_chart(title, items):
+def bar_chart(title, items, total=None):
     """items: [(label, value, color)] -> simple CSS bar chart panel."""
     top = max([v for _, v, _ in items], default=0) or 1
+    def value_label(v):
+        return f"{v} ({round(100 * v / total)}%)" if total else str(v)
     bars = "".join(
         f'<div class="barrow"><span>{esc(label)}</span>'
         f'<div class="bartrack"><div class="barfill2" '
         f'style="width:{round(100 * v / top)}%;background:{color}"></div></div>'
-        f'<b>{v}</b></div>'
+        f'<b>{value_label(v)}</b></div>'
         for label, v, color in items)
     return f'<div class="panel"><h3>{esc(title)}</h3>{bars}</div>'
 
-def risk_chart(rows):
+def risk_chart(rows, total=None):
     c = counts_of(rows)
     return bar_chart("Risk distribution",
-                     [(k, c[k], RISK_COLOR[k]) for k in RISK_KEYS])
+                     [(k, c[k], RISK_COLOR[k]) for k in RISK_KEYS], total=total)
 
-def trick_chart(rows):
+def trick_chart(rows, total=None):
     c = Counter(r.get("trick", "unknown") for r in rows)
     items = [(k, v, "#059669") for k, v in c.most_common(6)]
-    return bar_chart("Imitation trick types", items or [("none", 0, "#059669")])
+    return bar_chart("Imitation trick types", items or [("none", 0, "#059669")],
+                     total=total)
 
 def get_model():
     if MODEL["model"] is None and MODEL["error"] is None:
@@ -360,6 +436,7 @@ messages - all passively, without visiting any suspect site.</p>
 
 def page_run(msg=""):
     body = f"""
+<div class="panel form-panel">
 <h2>Run a scan</h2>
 <p>Type a brand domain. A full scan takes a few minutes - WHOIS lookups are
 slow, and the tool pauses politely between them. Every candidate gets an ML
@@ -368,8 +445,9 @@ score and a lure-word flag, whether it resolves or not.</p>
 <input type="text" name="brand" placeholder="e.g. icicibank.com" required>
 <button type="submit">Start scan</button>
 </form>
-<p class='note'>{esc(msg)}</p>"""
-    return layout("Run a scan", body)
+<p class='note'>{esc(msg)}</p>
+</div>"""
+    return layout("Run a scan", body, polished=True)
 
 PROGRESS_JS = """
 <script>
@@ -407,7 +485,7 @@ def page_progress(brand):
 </div>
 <p id="donebox"></p>
 {PROGRESS_JS.replace("__BRAND__", esc(brand))}"""
-    return layout("Scanning", body)
+    return layout("Scanning", body, polished=True)
 
 def link_observations(url):
     p = urlparse(url if "://" in url else "http://" + url)
@@ -466,6 +544,7 @@ scan (edit distance + WHOIS), not by ML.</p>
 <ul>{items}</ul>
 </div>"""
     body = f"""
+<div class="panel form-panel">
 <h2>Check a link</h2>
 <p>Paste a suspicious link. The ML model scores its address pattern instantly -
 nothing is visited or downloaded.</p>
@@ -473,8 +552,9 @@ nothing is visited or downloaded.</p>
 <input type="text" name="url" placeholder="e.g. http://secure-login-verify.example/signin" value="{esc(url)}" required style="width:520px">
 <button type="submit">Check</button>
 </form>
+</div>
 {result}"""
-    return layout("Check a link", body)
+    return layout("Check a link", body, polished=True)
 
 # ----------------------------------------------------------------------
 # Email & SMS analysis
@@ -671,13 +751,13 @@ def page_message(text="", sender="", analyse=True):
             lure = (f'<span class="chip chip-lure">{esc(", ".join(r["lure_words"]))}</span>'
                     if r["lure_words"] else "-")
             link_trs += (f"<tr><td>{esc(r['url'])}</td><td>{esc(r['host'])}</td>"
-                         f"<td>{esc(pct_txt)}</td><td>{lure}</td></tr>")
+                         f"<td class='num'>{esc(pct_txt)}</td><td>{lure}</td></tr>")
         links_html = ""
         if a["links"]:
             links_html = f"""
 <h3>Links found ({len(a['links'])})</h3>
-<div class="tablewrap"><table>
-<thead><tr><th>URL</th><th>Host</th><th>ML probability</th><th>Lure words</th></tr></thead>
+<div class="tablewrap"><table class="compact">
+<thead><tr><th>URL</th><th>Host</th><th class="num">ML probability</th><th>Lure words</th></tr></thead>
 <tbody>{link_trs}</tbody></table></div>"""
         result = f"""
 <div class="verdict {a['class']}">
@@ -692,11 +772,12 @@ official channels before acting.</p>
 <h3>Message analysed</h3>
 <div class="msgpreview">{esc(text)}</div>"""
     body = f"""
+<div class="panel form-panel">
 <h2>Email &amp; SMS analysis</h2>
 <p>Paste a suspicious email or SMS. PhishTrace extracts the links, scores each
 link's address pattern with the ML model, flags lure and urgency words, checks
 for sender mismatch, and gives a plain-language verdict. Nothing is visited.</p>
-<p>
+<p class="sample-row">
 <a class="btn ghost" href="/message?sample=phish">Load sample phishing SMS</a>
 &nbsp;<a class="btn ghost" href="/message?sample=genuine">Load sample genuine SMS</a>
 &nbsp;<a class="btn ghost" href="/message?sample=email-phish">Load sample phishing email</a>
@@ -707,8 +788,9 @@ for sender mismatch, and gives a plain-language verdict. Nothing is visited.</p>
 <p><textarea name="text" placeholder="Paste the full email or SMS text here..." required>{esc(text)}</textarea></p>
 <button type="submit">Analyse message</button>
 </form>
+</div>
 {result}"""
-    return layout("Email & SMS analysis", body)
+    return layout("Email & SMS analysis", body, polished=True)
 
 # ----------------------------------------------------------------------
 FILTER_JS = """
@@ -738,15 +820,18 @@ def page_results(brand):
     name = brand.split(".")[0]
     rows = load_rows(name)
     if not rows:
-        return layout("Results", f"<h2>No saved scan for {esc(brand)}</h2>"
-                                   f"<p><a href='/run'>Run one</a></p>")
+        return layout("Results", f"<div class='panel empty-state'><h2>No saved scan for {esc(brand)}</h2>"
+                                   f"<p><a href='/run'>Run one</a></p></div>", polished=True)
     new_names = load_new_names(name)
     c = counts_of(rows)
     alive = sum(1 for r in rows if r.get("dns_status") == "ALIVE")
     cards = "".join(
-        f'<div class="card" style="border-top-color:{RISK_COLOR[k]}" '
+        f'<div class="card" tabindex="0" role="button" '
+        f'style="border-top-color:{RISK_COLOR[k]}" '
         f'onclick="filterRisk(\'{esc(k)}\', this)"><b>{c[k]}</b>'
-        f'<small>{esc(k)}</small></div>' for k in RISK_KEYS)
+        f'<small>{esc(k)}</small>'
+        f'<span class="card-ctx">{round(100 * c[k] / len(rows)) if rows else 0}% '
+        f'of {len(rows)} candidates</span></div>' for k in RISK_KEYS)
     rows_sorted = sorted(rows, key=lambda r: (RISK_ORDER.get(r["final_risk"], 9),
                                               r["candidate_domain"]))
     trs = ""
@@ -766,8 +851,8 @@ def page_results(brand):
         trs += (f"<tr data-risk=\"{esc(r['final_risk'])}\">"
                 f"<td>{esc(r['candidate_domain'])}{badge}</td><td>{esc(r['trick'])}</td>"
                 f"<td>{esc(r['dns_status'])}</td><td>{esc(r['created']) or '-'}</td>"
-                f"<td>{esc(r['age_years']) or '-'}</td><td>{esc(r['registrar']) or '-'}</td>"
-                f"<td>{esc(r['brand_owned'])}</td><td>{ml_cell}</td><td>{lure}</td>"
+                f"<td class='num'>{esc(r['age_years']) or '-'}</td><td>{esc(r['registrar']) or '-'}</td>"
+                f"<td>{esc(r['brand_owned'])}</td><td class='num'>{ml_cell}</td><td>{lure}</td>"
                 f"<td><span class='chip {RISK_CLASS.get(r['final_risk'], 'chip-low')}'>"
                 f"{esc(r['final_risk'])}</span></td><td>{action}</td></tr>")
     actionable = [r for r in rows_sorted if r["final_risk"] in ("HIGH", "MEDIUM")]
@@ -786,7 +871,7 @@ def page_results(brand):
 <p class='note'>{len(rows)} candidates checked | {alive} alive | ML probability
 computed for every candidate (pattern score, not proof) | click a card to filter.</p>
 <div class="cards">{cards}</div>
-<div class="grid2">{risk_chart(rows)}{trick_chart(rows)}</div>
+<div class="grid2">{risk_chart(rows, total=len(rows))}{trick_chart(rows, total=len(rows))}</div>
 <div class="toolbar">
 <input type="text" id="search" placeholder="search candidates..." oninput="applyFilter()">
 <a class="btn" href="/download?brand={esc(name)}&amp;kind=pdf">Download PDF report</a>
@@ -797,8 +882,8 @@ computed for every candidate (pattern score, not proof) | click a card to filter
 </div>
 <div class="tablewrap">
 <table id="resultstable">
-<thead><tr><th>Candidate</th><th>Trick</th><th>DNS</th><th>Created</th><th>Age (yrs)</th>
-<th>Registrar</th><th>Brand-owned</th><th>ML prob.</th><th>Lure words</th>
+<thead><tr><th>Candidate</th><th>Trick</th><th>DNS</th><th>Created</th><th class="num">Age (yrs)</th>
+<th>Registrar</th><th>Brand-owned</th><th class="num">ML prob.</th><th>Lure words</th>
 <th>Final risk</th><th>Action</th></tr></thead>
 <tbody>
 {trs}
@@ -810,15 +895,16 @@ computed for every candidate (pattern score, not proof) | click a card to filter
 <p class='note'>Full written report: <a href="/report?brand={esc(name)}">report_{esc(name)}.txt</a>
 | <a href="/watchlist">Watchlist</a></p>
 {FILTER_JS}"""
-    return layout("Results", body)
+    return layout("Results", body, polished=True)
 
 def page_watchlist():
     brands = known_brands()
     if not brands:
-        body = ("<h2>Watchlist</h2><p class='note'>No brands watched yet. "
+        body = ("<div class='panel empty-state'><h2>Watchlist</h2>"
+                "<p class='note'>No brands watched yet. "
                 "Run a scan and the brand appears here automatically.</p>"
-                "<p><a class='btn' href='/run'>Run a scan</a></p>")
-        return layout("Watchlist", body)
+                "<p><a class='btn' href='/run'>Run a scan</a></p></div>")
+        return layout("Watchlist", body, polished=True)
     trs = ""
     for b in brands:
         rows = load_rows(b)
@@ -827,9 +913,11 @@ def page_watchlist():
         badge = (f'<span class="newbadge">{len(new_names)} NEW</span>'
                  if new_names else "-")
         new_list = esc(", ".join(new_names)) if new_names else "-"
-        trs += (f"<tr><td><b>{esc(b)}.com</b></td><td>{len(rows)}</td>"
-                f"<td>{c['HIGH']}</td><td>{c['MEDIUM']}</td><td>{c['LOW']}</td>"
-                f"<td>{c['SAFE - brand-owned']}</td><td>{c['WATCH']}</td>"
+        trs += (f"<tr><td><b>{esc(b)}.com</b></td><td class='num'>{len(rows)}</td>"
+                f"<td class='num'>{c['HIGH']}</td><td class='num'>{c['MEDIUM']}</td>"
+                f"<td class='num'>{c['LOW']}</td>"
+                f"<td class='num'>{c['SAFE - brand-owned']}</td>"
+                f"<td class='num'>{c['WATCH']}</td>"
                 f"<td>{badge}<br><span class='note'>{new_list}</span></td>"
                 f"<td><a href='/results?brand={esc(b)}'>results</a> | "
                 f"<a href='/download?brand={esc(b)}&amp;kind=pdf'>PDF</a> | "
@@ -839,18 +927,20 @@ def page_watchlist():
 <p>Every scanned brand is watched. Rescan a brand and any look-alike that is
 alive now but was not alive in the previous run is flagged <b>NEW</b> - that
 is the monitoring signal for fresh phishing registrations.</p>
-<div class="tablewrap"><table>
-<thead><tr><th>Brand</th><th>Checked</th><th>HIGH</th><th>MEDIUM</th><th>LOW</th>
-<th>SAFE</th><th>WATCH</th><th>NEW since last run</th><th>Actions</th></tr></thead>
+<div class="tablewrap"><table class="compact">
+<thead><tr><th>Brand</th><th class="num">Checked</th><th class="num">HIGH</th>
+<th class="num">MEDIUM</th><th class="num">LOW</th>
+<th class="num">SAFE</th><th class="num">WATCH</th><th>NEW since last run</th>
+<th>Actions</th></tr></thead>
 <tbody>{trs}</tbody></table></div>
 <p style="margin-top:16px"><a class="btn" href="/run">Watch a new brand</a></p>"""
-    return layout("Watchlist", body)
+    return layout("Watchlist", body, polished=True)
 
 def page_report(brand):
     name = brand.split(".")[0]
     path = os.path.join(BASE, f"report_{name}.txt")
     if not os.path.exists(path):
-        return layout("Report", "<h2>No report saved for this brand yet.</h2>")
+        return layout("Report", "<div class='panel empty-state'><h2>No report saved for this brand yet.</h2></div>", polished=True)
     with open(path) as f:
         text = f.read()
     body = f"""
@@ -864,7 +954,7 @@ def page_report(brand):
 <div class="term-bar"><span class="dot" style="background:#ff5f57"></span><span class="dot" style="background:#febc2e"></span><span class="dot" style="background:#28c840"></span>&nbsp;kali@phishtrace: ~/phishtrace - report_{esc(name)}.txt</div>
 <pre>{esc(text)}</pre>
 </div>"""
-    return layout("Report", body)
+    return layout("Report", body, polished=True)
 
 # ----------------------------------------------------------------------
 # Action layer: takedown drafts + blocklist
@@ -1460,7 +1550,7 @@ class Handler(BaseHTTPRequestHandler):
     def _download(self, name, kind):
         safe = re.sub(r"[^a-z0-9]", "", (name or "").lower())
         if not safe:
-            self._send(layout("Not found", "<h2>File not found</h2>"), status=404)
+            self._send(layout("Not found", "<div class='panel empty-state'><h2>File not found</h2></div>", polished=True), status=404)
             return
         brand = safe + ".com"
         if kind == "pdf":
@@ -1486,7 +1576,7 @@ class Handler(BaseHTTPRequestHandler):
                     else f"report_{safe}.txt")
         path = os.path.join(BASE, filename)
         if not os.path.exists(path):
-            self._send(layout("Not found", "<h2>File not found</h2>"), status=404)
+            self._send(layout("Not found", "<div class='panel empty-state'><h2>File not found</h2></div>", polished=True), status=404)
             return
         with open(path, "rb") as f:
             data = f.read()
@@ -1539,7 +1629,7 @@ class Handler(BaseHTTPRequestHandler):
                         if r["candidate_domain"].lower() == domain), None)
             if row is None:
                 self._send(layout("Not found",
-                                  "<h2>Domain not in saved scan</h2>"), status=404)
+                                  "<div class='panel empty-state'><h2>Domain not in saved scan</h2></div>", polished=True), status=404)
             else:
                 self._attachment(takedown_text(name + ".com", row),
                                  f"takedown-{domain}.txt", ctype="text/plain")
@@ -1556,7 +1646,7 @@ class Handler(BaseHTTPRequestHandler):
         elif u.path == "/report":
             self._send(page_report(brand))
         else:
-            self._send(layout("Not found", "<h2>Page not found</h2>"), status=404)
+            self._send(layout("Not found", "<div class='panel empty-state'><h2>Page not found</h2></div>", polished=True), status=404)
 
     def do_POST(self):
         path = urlparse(self.path).path
@@ -1576,7 +1666,7 @@ class Handler(BaseHTTPRequestHandler):
         elif path == "/check":
             self._send(page_check((data.get("url", [""])[0]).strip()))
         else:
-            self._send(layout("Not found", "<h2>Page not found</h2>"), status=404)
+            self._send(layout("Not found", "<div class='panel empty-state'><h2>Page not found</h2></div>", polished=True), status=404)
 
     def log_message(self, *args):
         pass
