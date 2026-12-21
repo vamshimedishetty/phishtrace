@@ -240,7 +240,34 @@ main.polished a:focus-visible, main.polished button:focus-visible,
 main.polished .btn:focus-visible, main.polished input:focus-visible,
 main.polished textarea:focus-visible, main.polished .card:focus-visible {
   outline: 2px solid #059669; outline-offset: 2px; }
-main.polished .sample-row { display: flex; gap: 8px; flex-wrap: wrap; margin: 14px 0; }
+main.polished .sample-row { display: grid; grid-template-columns: repeat(2, 1fr);
+  gap: 10px; margin: 14px 0; max-width: 760px; }
+main.polished .sample-row .btn { width: 100%; justify-content: center;
+  text-align: center; padding: 10px 14px; }
+main.polished .filterbar { background: #ffffff; border: 1px solid #d5e0d8;
+  border-radius: 12px; padding: 14px 16px; margin: 14px 0;
+  box-shadow: 0 1px 2px rgba(23,32,27,.05), 0 4px 14px rgba(23,32,27,.04); }
+main.polished .filterbar .filter-label { font-weight: 800; font-size: 13px;
+  text-transform: uppercase; letter-spacing: .05em; color: #40534a; }
+main.polished .filter-chips { display: flex; gap: 8px; flex-wrap: wrap;
+  align-items: center; margin: 10px 0; }
+main.polished .filter-chip { background: #ffffff; color: #14201a;
+  border: 1px solid #cfddd4; box-shadow: none; min-height: 38px;
+  padding: 7px 14px; border-radius: 999px; font-size: 13px; }
+main.polished .filter-chip:hover { border-color: #059669; color: #047857;
+  background: #ecfdf5; }
+main.polished .filter-chip.active { background: #059669; border-color: #059669;
+  color: #ffffff; }
+main.polished .filter-chip .fcount { opacity: .75; font-weight: 700; }
+main.polished .filter-controls { display: flex; gap: 16px; flex-wrap: wrap;
+  align-items: center; }
+main.polished .filter-controls label { display: inline-flex; gap: 7px;
+  align-items: center; font-size: 13.5px; cursor: pointer; min-height: 38px; }
+main.polished .filter-controls input[type=checkbox] { width: 17px; height: 17px;
+  accent-color: #059669; cursor: pointer; }
+main.polished .filter-controls input[type=text] { width: 240px; min-height: 40px;
+  padding: 8px 12px; font-size: 13.5px; }
+main.polished .filter-count { color: #64766c; font-size: 12.5px; margin-left: auto; }
 main.polished .form-actions { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; margin-top: 14px; }
 main.polished .verdict { border-radius: 12px; box-shadow: 0 1px 2px rgba(23,32,27,.08); }
 main.polished .verdict.safe { background: #166534; }
@@ -261,9 +288,11 @@ main.polished .empty-state { max-width: 720px; }
   main.polished .cards { grid-template-columns: repeat(2, 1fr); }
   main.polished .form-panel { padding: 16px; }
   main.polished .toolbar .btn, main.polished .toolbar button { flex: 1 1 auto; justify-content: center; }
+  main.polished .sample-row { grid-template-columns: 1fr; }
+  main.polished .filter-count { margin-left: 0; }
 }
 @media print {
-  main.polished .toolbar, main.polished .sample-row { display: none !important; }
+  main.polished .toolbar, main.polished .sample-row, main.polished .filterbar { display: none !important; }
   main.polished .panel, main.polished .tablewrap, main.polished .card { box-shadow: none; }
   main.polished .tablewrap { max-height: none; overflow: visible; }
 }
@@ -777,12 +806,12 @@ official channels before acting.</p>
 <p>Paste a suspicious email or SMS. PhishTrace extracts the links, scores each
 link's address pattern with the ML model, flags lure and urgency words, checks
 for sender mismatch, and gives a plain-language verdict. Nothing is visited.</p>
-<p class="sample-row">
+<div class="sample-row">
 <a class="btn ghost" href="/message?sample=phish">Load sample phishing SMS</a>
-&nbsp;<a class="btn ghost" href="/message?sample=genuine">Load sample genuine SMS</a>
-&nbsp;<a class="btn ghost" href="/message?sample=email-phish">Load sample phishing email</a>
-&nbsp;<a class="btn ghost" href="/message?sample=email-genuine">Load sample genuine email</a>
-</p>
+<a class="btn ghost" href="/message?sample=genuine">Load sample genuine SMS</a>
+<a class="btn ghost" href="/message?sample=email-phish">Load sample phishing email</a>
+<a class="btn ghost" href="/message?sample=email-genuine">Load sample genuine email</a>
+</div>
 <form method="post" action="/message">
 <p><input type="text" name="sender" placeholder="Sender (optional) e.g. ICICI Bank &lt;alerts@icici-verify.xyz&gt;" value="{esc(sender)}" style="width:640px"></p>
 <p><textarea name="text" placeholder="Paste the full email or SMS text here..." required>{esc(text)}</textarea></p>
@@ -796,23 +825,47 @@ for sender mismatch, and gives a plain-language verdict. Nothing is visited.</p>
 FILTER_JS = """
 <script>
 var activeRisk = "";
-function applyFilter() {
-    var q = document.getElementById('search').value.toLowerCase();
-    var rows = document.querySelectorAll('#resultstable tbody tr');
-    rows.forEach(function(r) {
-        var showRisk = !activeRisk || r.getAttribute('data-risk') === activeRisk;
-        var showText = !q || r.textContent.toLowerCase().indexOf(q) !== -1;
-        r.style.display = (showRisk && showText) ? '' : 'none';
+function syncFilterUI() {
+    document.querySelectorAll('.filter-chip').forEach(function(ch) {
+        var on = ch.getAttribute('data-filter-risk') === activeRisk;
+        ch.classList.toggle('active', on);
+        ch.setAttribute('aria-pressed', on ? 'true' : 'false');
+    });
+    document.querySelectorAll('.card[data-risk-card]').forEach(function(c) {
+        c.classList.toggle('active',
+            c.getAttribute('data-risk-card') === activeRisk && activeRisk !== "");
     });
 }
+function applyFilter() {
+    var q = document.getElementById('search').value.toLowerCase();
+    var aliveOnly = document.getElementById('filter-alive').checked;
+    var lureOnly = document.getElementById('filter-lure').checked;
+    var rows = document.querySelectorAll('#resultstable tbody tr');
+    var shown = 0;
+    rows.forEach(function(r) {
+        var show = (!activeRisk || r.getAttribute('data-risk') === activeRisk)
+            && (!q || r.textContent.toLowerCase().indexOf(q) !== -1)
+            && (!aliveOnly || r.getAttribute('data-alive') === '1')
+            && (!lureOnly || r.getAttribute('data-lure') === '1');
+        r.style.display = show ? '' : 'none';
+        if (show) { shown++; }
+    });
+    var fc = document.getElementById('filter-count');
+    if (fc) { fc.textContent = 'Showing ' + shown + ' of ' + rows.length + ' candidates'; }
+    syncFilterUI();
+}
 function filterRisk(risk, el) {
-    var cards = document.querySelectorAll('.card');
-    if (activeRisk === risk) { activeRisk = ""; }
-    else { activeRisk = risk; }
-    cards.forEach(function(c) { c.classList.remove('active'); });
-    if (activeRisk) { el.classList.add('active'); }
+    activeRisk = (risk && activeRisk !== risk) ? risk : "";
     applyFilter();
 }
+function resetFilters() {
+    activeRisk = "";
+    document.getElementById('search').value = "";
+    document.getElementById('filter-alive').checked = false;
+    document.getElementById('filter-lure').checked = false;
+    applyFilter();
+}
+applyFilter();
 </script>
 """
 
@@ -826,7 +879,7 @@ def page_results(brand):
     c = counts_of(rows)
     alive = sum(1 for r in rows if r.get("dns_status") == "ALIVE")
     cards = "".join(
-        f'<div class="card" tabindex="0" role="button" '
+        f'<div class="card" tabindex="0" role="button" data-risk-card="{esc(k)}" '
         f'style="border-top-color:{RISK_COLOR[k]}" '
         f'onclick="filterRisk(\'{esc(k)}\', this)"><b>{c[k]}</b>'
         f'<small>{esc(k)}</small>'
@@ -848,7 +901,9 @@ def page_results(brand):
         if r["final_risk"] in ("HIGH", "MEDIUM"):
             action = (f'<a href="/takedown?brand={esc(name)}&amp;domain='
                       f'{quote(r["candidate_domain"])}">takedown draft</a>')
-        trs += (f"<tr data-risk=\"{esc(r['final_risk'])}\">"
+        trs += (f"<tr data-risk=\"{esc(r['final_risk'])}\" "
+                f"data-alive=\"{'1' if r.get('dns_status') == 'ALIVE' else '0'}\" "
+                f"data-lure=\"{'1' if r.get('lure_words') else '0'}\">"
                 f"<td>{esc(r['candidate_domain'])}{badge}</td><td>{esc(r['trick'])}</td>"
                 f"<td>{esc(r['dns_status'])}</td><td>{esc(r['created']) or '-'}</td>"
                 f"<td class='num'>{esc(r['age_years']) or '-'}</td><td>{esc(r['registrar']) or '-'}</td>"
@@ -866,14 +921,33 @@ def page_results(brand):
     else:
         packs = ("<p class='note'>No HIGH or MEDIUM-risk domains in this scan - "
                  "nothing to file. WATCH names stay on the watchlist.</p>")
+    chip_labels = {"SAFE - brand-owned": "SAFE"}
+    filter_chips = (
+        f'<button type="button" class="filter-chip active" data-filter-risk="" '
+        f'aria-pressed="true" onclick="filterRisk(\'\', this)">All '
+        f'<span class="fcount">({len(rows)})</span></button>' + "".join(
+            f'<button type="button" class="filter-chip" data-filter-risk="{esc(k)}" '
+            f'aria-pressed="false" onclick="filterRisk(\'{esc(k)}\', this)">'
+            f'{esc(chip_labels.get(k, k))} <span class="fcount">({c[k]})</span></button>'
+            for k in RISK_KEYS))
     body = f"""
 <h2>Results - {esc(brand)}</h2>
 <p class='note'>{len(rows)} candidates checked | {alive} alive | ML probability
-computed for every candidate (pattern score, not proof) | click a card to filter.</p>
+computed for every candidate (pattern score, not proof) | use the Filter bar below (cards filter too).</p>
 <div class="cards">{cards}</div>
 <div class="grid2">{risk_chart(rows, total=len(rows))}{trick_chart(rows, total=len(rows))}</div>
-<div class="toolbar">
+<div class="filterbar">
+<span class="filter-label">Filter:</span>
+<div class="filter-chips">{filter_chips}</div>
+<div class="filter-controls">
+<label><input type="checkbox" id="filter-alive" onchange="applyFilter()"> Alive only</label>
+<label><input type="checkbox" id="filter-lure" onchange="applyFilter()"> Lure words only</label>
 <input type="text" id="search" placeholder="search candidates..." oninput="applyFilter()">
+<button type="button" class="ghost" onclick="resetFilters()">Clear filters</button>
+<span class="filter-count" id="filter-count"></span>
+</div>
+</div>
+<div class="toolbar">
 <a class="btn" href="/download?brand={esc(name)}&amp;kind=pdf">Download PDF report</a>
 <a class="btn ghost" href="/download?brand={esc(name)}&amp;kind=csv">CSV</a>
 <a class="btn ghost" href="/download?brand={esc(name)}&amp;kind=report">Text report</a>
