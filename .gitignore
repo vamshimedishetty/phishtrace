@@ -1,0 +1,12 @@
+venv/
+__pycache__/
+*.pkl
+*.csv
+!benchmark_results.csv
+report_*.txt
+results_*.csv
+new_*.txt
+*-backup*.py
+*.save
+*.save.*
+themes.zip

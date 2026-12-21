@@ -1,0 +1,43 @@
+# PhishTrace
+
+Automated Footprinting & ML-Based Detection of Look-Alike Phishing Domains.
+
+PhishTrace watches the names *around* a brand's real domain and works through five stages:
+
+1. **Find** — generate one-letter look-alike variants (missing/doubled/swapped letters, look-alike swaps, alternate TLDs)
+2. **Verify** — passive DNS + WHOIS checks, brand-ownership rule, ML pattern score for every candidate
+3. **Report** — final risk per candidate (HIGH / MEDIUM / LOW / SAFE-brand-owned / WATCH), presentable PDF report, CSV export
+4. **Act** — registrar takedown evidence pack + abuse draft, blocklist export (hosts/Pi-hole format)
+5. **Watch** — saved scans, NEW-domain badges on rescan, watchlist page
+
+Plus: **Check a link** (ML score for one pasted URL), **Email & SMS Analysis** (paste a suspicious message, get a verdict with reasons), and a JSON **API** (`GET /api/check?domain=...`).
+
+Passive only: public DNS/WHOIS records and URL-text analysis. No suspect website is ever visited. ML output is a pattern-based probability, not proof of phishing — a human reviews before any complaint is filed.
+
+## ML model
+
+26 URL-text features, trained on the PhishStorm dataset (10,000 rows). Benchmark of 12 models on the same split (`benchmark_models.py`): HistGradientBoosting 92.05% accuracy / F1 0.9216, LightGBM 92.00%, XGBoost 91.55%, Random Forest 91.05%, Logistic Regression 84.85%. See `benchmark_results.csv`.
+
+## Run
+
+```bash
+python3 -m venv venv
+source venv/bin/activate
+pip install -r requirements.txt
+# place Phishing_Legitimate_full.csv in this folder, then train:
+python3 train_model.py            # or: python3 benchmark_models.py --save-best
+python3 webapp.py                 # open http://localhost:8090
+```
+
+CLI scan: `python3 phishtrace.py icicibank.com`
+
+## Files
+
+- `webapp.py` — local web app (Python stdlib server, port 8090)
+- `phishtrace.py` — scan engine (variants, DNS/WHOIS, ML scoring, risk rules, report)
+- `footprint.py` — footprinting stage
+- `train_model.py` — original model training (LR vs Random Forest)
+- `benchmark_models.py` — 12-model benchmark with cross-validation
+- `benchmark_results.csv` — benchmark numbers
+
+Model file (`phishtrace_model.pkl`), dataset, and scan outputs are not in this repo — train locally to generate the model.
