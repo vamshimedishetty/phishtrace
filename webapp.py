@@ -484,6 +484,18 @@ SAMPLE_PHISH = ("URGENT: Your ICICI Bank account will be blocked today. "
 SAMPLE_GENUINE = ("Dear customer, your account statement for this month is "
                   "ready. Please sign in through the official mobile app or "
                   "https://www.icicibank.com to view it. Never share your OTP.")
+SAMPLE_EMAIL_PHISH = ("Subject: Action required - unusual sign-in detected\n\n"
+                      "Dear customer, we detected an unusual sign-in to your "
+                      "ICICI Bank account. Your account will be suspended "
+                      "within 24 hours. Verify your identity immediately at "
+                      "http://icicibank-secure-verify.xyz/login and confirm "
+                      "your OTP to restore access.\n\nICICI Bank Security Team")
+SAMPLE_EMAIL_GENUINE = ("Subject: Your monthly account statement is ready\n\n"
+                        "Dear customer, your account statement for this month "
+                        "is ready. Please sign in through the official mobile "
+                        "app or https://www.icicibank.com to view it. Never "
+                        "share your OTP or password with anyone.\n\n"
+                        "ICICI Bank")
 
 URL_RE = re.compile(r"(?:https?://|www\.)[^\s<>'\"\)\]]+|"
                     r"\b[a-z0-9][a-z0-9-]*(?:\.[a-z0-9][a-z0-9-]*)+"
@@ -687,6 +699,8 @@ for sender mismatch, and gives a plain-language verdict. Nothing is visited.</p>
 <p>
 <a class="btn ghost" href="/message?sample=phish">Load sample phishing SMS</a>
 &nbsp;<a class="btn ghost" href="/message?sample=genuine">Load sample genuine SMS</a>
+&nbsp;<a class="btn ghost" href="/message?sample=email-phish">Load sample phishing email</a>
+&nbsp;<a class="btn ghost" href="/message?sample=email-genuine">Load sample genuine email</a>
 </p>
 <form method="post" action="/message">
 <p><input type="text" name="sender" placeholder="Sender (optional) e.g. ICICI Bank &lt;alerts@icici-verify.xyz&gt;" value="{esc(sender)}" style="width:640px"></p>
@@ -1472,6 +1486,10 @@ class Handler(BaseHTTPRequestHandler):
                 self._send(page_message(SAMPLE_PHISH, "ICICI Bank <alerts@icici-verify.xyz>", analyse=False))
             elif sample == "genuine":
                 self._send(page_message(SAMPLE_GENUINE, "ICICI Bank <alerts@icicibank.com>", analyse=False))
+            elif sample == "email-phish":
+                self._send(page_message(SAMPLE_EMAIL_PHISH, "ICICI Bank Security <security@icicibank-secure-verify.xyz>", analyse=False))
+            elif sample == "email-genuine":
+                self._send(page_message(SAMPLE_EMAIL_GENUINE, "ICICI Bank <alerts@icicibank.com>", analyse=False))
             else:
                 self._send(page_message())
         elif u.path == "/watchlist":
