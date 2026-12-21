@@ -500,12 +500,45 @@ def extract_urls(text):
             found.append(u)
     return found
 
+KNOWN_OFFICIAL_DOMAINS = {"icicibank.com", "hdfcbank.com", "sbi.co.in",
+                          "onlinesbi.sbi", "axisbank.com", "kotak.com",
+                          "paytm.com", "amazon.in", "amazon.com",
+                          "google.com", "microsoft.com", "facebook.com",
+                          "instagram.com"}
+
+def registrable_domain(host):
+    """Approximate registrable domain: www.icicibank.com -> icicibank.com,
+    alerts.sbi.co.in -> sbi.co.in."""
+    labels = [p for p in (host or "").lower().strip(".").split(".") if p]
+    if len(labels) <= 2:
+        return ".".join(labels)
+    if labels[-2] in {"co", "com", "net", "org", "ac", "gov"} and len(labels[-1]) == 2:
+        return ".".join(labels[-3:])
+    return ".".join(labels[-2:])
+
+# "Never share your OTP" is a safety warning banks themselves print.
+# Only an actual request to share/enter/send/confirm an OTP is a red flag.
+OTP_WARNING_RE = re.compile(
+    r"(never|do not|don't|dont|not)\s+(share|disclose|reveal|tell|give)"
+    r"[^.]{0,30}\botp\b|\botp\b[^.]{0,30}(never|do not|don't|dont)\s+"
+    r"(share|disclose|reveal)", re.I)
+OTP_ASK_RE = re.compile(
+    r"(share|enter|send|confirm|tell|provide|submit|type|give|verify with)"
+    r"[^.]{0,30}\botp\b|\botp\b[^.]{0,30}(share|enter|send|confirm|submit)",
+    re.I)
+
 def analyse_message(text, sender=""):
     """Return dict with verdict, score points, reasons, link rows."""
     model, features_order, err = get_model()
     urls = extract_urls(text)
     low = (text or "").lower()
     urgency = [w for w in URGENCY_WORDS if w in low]
+    # An OTP safety warning ("never share your OTP") is not urgency.
+    otp_warning = bool(OTP_WARNING_RE.search(text or ""))
+    otp_ask = bool(OTP_ASK_RE.search(
+        OTP_WARNING_RE.sub(" ", text or "")))
+    if otp_warning and not otp_ask:
+        urgency = [w for w in urgency if w != "otp"]
     points = 0
     reasons = []
     link_rows = []
@@ -544,10 +577,23 @@ def analyse_message(text, sender=""):
         points += min(10 + 5 * len(urgency), 30)
         reasons.append("Pressure/urgency words in the message: "
                        + ", ".join(sorted(set(urgency))) + ".")
-    if "otp" in low and ("share" in low or "confirm" in low or "enter" in low):
+    if otp_ask:
         points += 20
-        reasons.append("Message asks about OTP - banks never ask customers to "
-                       "share or confirm an OTP.")
+        reasons.append("Message asks you to share/enter/confirm an OTP - "
+                       "banks never ask customers to do that.")
+    if otp_warning and not otp_ask:
+        points -= 10
+        reasons.append("Safe signal: message warns never to share your OTP, "
+                       "as genuine bank messages do.")
+    if re.search(r"official\s+(mobile\s+)?app|official\s+website", low):
+        points -= 10
+        reasons.append("Safe signal: message directs you to the official "
+                       "app/website instead of pushing an unknown link.")
+    if re.search(r"\bdear\s+(customer|user|valued customer)\b", low):
+        # Weak signal only - genuine bank messages use it too.
+        points += 5
+        reasons.append("Generic greeting ('Dear customer') - weak signal, "
+                       "common in both genuine and phishing messages.")
     # Sender mismatch heuristic (honest label: a heuristic, not proof).
     sender_low = (sender or "").lower().strip()
     if sender_low:
@@ -567,12 +613,29 @@ def analyse_message(text, sender=""):
             points += 10
             reasons.append("Sender looks like a plain phone number while claiming "
                            "to be an organisation.")
-        link_hosts = {r["host"] for r in link_rows}
-        if sender_domain and link_hosts and sender_domain not in link_hosts:
+        link_domains = {registrable_domain(r["host"]) for r in link_rows}
+        sender_reg = registrable_domain(sender_domain)
+        # Matching alone is not trust if the shared domain itself looks
+        # like a lure (attacker controls both sender and link then).
+        sender_looks_clean = sender_reg and not any(
+            sender_reg.endswith(t) for t in RISKY_TLDS) and not lure_words_for(
+            sender_reg)
+        if sender_reg and sender_reg in link_domains and sender_looks_clean:
+            points -= 15
+            reasons.append(f"Safe signal: link domain matches the sender "
+                           f"domain ({sender_reg}).")
+        elif sender_domain and link_domains:
             reasons.append(f"Sender domain ({sender_domain}) differs from link "
                            f"domain(s) - check carefully.")
+    official_links = sorted({registrable_domain(r["host"]) for r in link_rows}
+                            & KNOWN_OFFICIAL_DOMAINS)
+    if official_links:
+        points -= 15
+        reasons.append("Safe signal: link uses a known official domain ("
+                       + ", ".join(official_links) + ").")
     if not urls:
         reasons.append("No links found in the message.")
+    points = max(points, 0)
     if points >= 60:
         verdict, cls = "PHISHING", "phishing"
     elif points >= 30:
