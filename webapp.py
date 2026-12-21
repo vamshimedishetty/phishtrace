@@ -646,9 +646,9 @@ def analyse_message(text, sender=""):
             "reasons": reasons, "links": link_rows, "urgency": urgency,
             "model_error": err if model is None else None}
 
-def page_message(text="", sender=""):
+def page_message(text="", sender="", analyse=True):
     result = ""
-    if text:
+    if text and analyse:
         a = analyse_message(text, sender)
         reasons = "".join(f"<li>{esc(r)}</li>" for r in a["reasons"]) or \
             "<li>No strong phishing indicators found.</li>"
@@ -1469,9 +1469,9 @@ class Handler(BaseHTTPRequestHandler):
         elif u.path == "/message":
             sample = (q.get("sample", [""])[0]).strip().lower()
             if sample == "phish":
-                self._send(page_message(SAMPLE_PHISH, "ICICI Bank <alerts@icici-verify.xyz>"))
+                self._send(page_message(SAMPLE_PHISH, "ICICI Bank <alerts@icici-verify.xyz>", analyse=False))
             elif sample == "genuine":
-                self._send(page_message(SAMPLE_GENUINE, "ICICI Bank <alerts@icicibank.com>"))
+                self._send(page_message(SAMPLE_GENUINE, "ICICI Bank <alerts@icicibank.com>", analyse=False))
             else:
                 self._send(page_message())
         elif u.path == "/watchlist":
