@@ -845,12 +845,33 @@ for sender mismatch, and gives a plain-language verdict. Nothing is visited.</p>
 FEED_CACHE_TTL = 6 * 3600  # seconds; crt.sh rate-limits heavy querying
 FEED_LIMIT = 200           # max rows kept per external source
 
-def _fetch_text(url, timeout=15):
-    req = urllib.request.Request(
-        url, headers={"User-Agent": "PhishTrace/7 (passive brand monitoring)",
-                      "Accept": "application/json, text/plain, */*"})
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
-        return resp.read().decode("utf-8", "replace")
+def _fetch_text(url, timeout=15, attempts=3):
+    """Fetch feed text, retrying transient crt.sh/feed failures.
+
+    crt.sh commonly returns 429 (rate-limited) or 502/503 when a query
+    is broad or the service is busy. Retry those (and timeouts) up to
+    three attempts total, waiting 2s then 5s between attempts. Other
+    HTTP errors fail immediately so real problems are not hidden.
+    """
+    retry_delays = (2, 5)
+    for attempt in range(attempts):
+        req = urllib.request.Request(
+            url, headers={"User-Agent": "PhishTrace/7 (passive brand monitoring)",
+                          "Accept": "application/json, text/plain, */*"})
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                return resp.read().decode("utf-8", "replace")
+        except urllib.error.HTTPError as e:
+            if e.code not in (429, 502, 503) or attempt == attempts - 1:
+                raise
+        except (TimeoutError, urllib.error.URLError) as e:
+            reason = getattr(e, "reason", e)
+            is_timeout = isinstance(reason, TimeoutError) or \
+                "timed out" in str(reason).lower() or \
+                "timeout" in str(reason).lower()
+            if not is_timeout or attempt == attempts - 1:
+                raise
+        time.sleep(retry_delays[min(attempt, len(retry_delays) - 1)])
 
 def _brand_parts(brand):
     """'https://www.icicibank.com/x' -> ('icicibank.com', 'icicibank')."""
@@ -955,8 +976,10 @@ def collect_feeds(brand, refresh=False):
     fallback offline, honest notes either way."""
     brand, token = _brand_parts(brand)
     # Attackers often drop the generic suffix: icicibank.com is imitated
-    # as icici-verify.xyz, so feeds are searched with the distinctive
-    # part (icici) while generation keeps the full brand name.
+    # as icici-verify.xyz, so OpenPhish matching uses the distinctive
+    # part (icici). crt.sh is queried with the FULL brand token
+    # (icicibank): the stripped query (%icici%) is too broad and
+    # crt.sh answers 502/429, while %icicibank% returns quickly.
     search_token = token
     for suffix in ("bank", "finance", "financial", "online", "official"):
         if token.endswith(suffix) and len(token) - len(suffix) >= 3:
@@ -986,42 +1009,61 @@ def collect_feeds(brand, refresh=False):
             f"(cache refreshes after 6 hours, or use Refresh now). "
             f"crt.sh rate-limits frequent queries.")
     else:
-        errors = []
+        ct_ok = op_ok = False
+        ct_failed = op_failed = False
         try:
             raw = _fetch_text(
-                f"https://crt.sh/?q=%25{quote(search_token)}%25&output=json")
-            ct_rows = parse_ct_entries(json.loads(raw), brand, search_token)
-        except Exception as e:
-            errors.append(f"Certificate Transparency (crt.sh) fetch "
-                          f"failed: {e}")
+                f"https://crt.sh/?q=%25{quote(token)}%25&output=json")
+            ct_rows = parse_ct_entries(json.loads(raw), brand, token)
+            ct_ok = True
+        except Exception:
+            ct_failed = True
+            ct_rows = cache.get("ct") or []
         try:
             op_rows = parse_openphish(
                 _fetch_text("https://openphish.com/feed.txt"), brand, search_token)
-        except Exception as e:
-            errors.append(f"OpenPhish feed fetch failed: {e}")
-        if errors and cache:
-            meta["from_cache"] = True
-            meta["fetched_at"] = cache.get("fetched_at", "")
-            meta["notes"].append(
-                "Live fetch problem (" + "; ".join(errors) + "). Showing "
-                f"cached data from {meta['fetched_at']} instead.")
-            ct_rows = cache.get("ct") or ct_rows
-            op_rows = cache.get("openphish") or op_rows
-        elif errors:
-            meta["notes"].append(
-                "Live fetch problem (" + "; ".join(errors) + "). No cached "
-                "data yet - check the internet connection and retry. "
-                "Generated variants below still work offline.")
-        else:
-            meta["fetched_at"] = datetime.now(timezone.utc).strftime(
-                "%Y-%m-%d %H:%M UTC")
+            op_ok = True
+        except Exception:
+            op_failed = True
+            op_rows = cache.get("openphish") or []
+        if ct_ok or op_ok:
+            # Cache whatever succeeded. Only a fully successful fetch
+            # resets the 6-hour TTL; a partial success keeps the old
+            # timestamp so the failed source is retried next load,
+            # while its last good rows remain available as fallback.
+            now = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+            full = ct_ok and op_ok
+            meta["fetched_at"] = now if full else cache.get("fetched_at", now)
             try:
                 with open(cache_path, "w") as f:
-                    json.dump({"brand": brand, "fetched_at": meta["fetched_at"],
-                               "fetched_epoch": time.time(),
+                    json.dump({"brand": brand,
+                               "fetched_at": meta["fetched_at"],
+                               "fetched_epoch": time.time() if full else
+                               float(cache.get("fetched_epoch") or 0),
                                "ct": ct_rows, "openphish": op_rows}, f)
             except Exception:
                 pass
+        if ct_failed or op_failed:
+            problems = []
+            if ct_failed:
+                problems.append("crt.sh is busy or rate-limited right now")
+            if op_failed:
+                problems.append("the OpenPhish feed could not be reached")
+            note = ("Live fetch problem: " + " and ".join(problems) +
+                    ". Please retry later with Refresh now.")
+            if cache:
+                meta["from_cache"] = True
+                meta["fetched_at"] = cache.get("fetched_at", "")
+                note += (f" Showing cached data from "
+                         f"{meta['fetched_at']} where available, plus "
+                         f"generated variants below.")
+            elif ct_ok or op_ok:
+                note += (" Showing the feed that did load, plus "
+                         "generated variants below.")
+            else:
+                note += (" No cached data yet. Generated variants "
+                         "below still work offline.")
+            meta["notes"].append(note)
     generated = _generated_domains(brand, token)
     pool = {}
     def _row(dom):
