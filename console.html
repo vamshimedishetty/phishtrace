@@ -63,11 +63,11 @@
 <div class="kpi"><span class="label">Needs review</span><b style="color:#985710" id="pending">–</b><small>Open alerts</small></div>
 <div class="kpi"><span class="label">Blocked hosts</span><b id="rules">–</b><small id="rev">Confirmed rules</small></div>
 <div class="kpi"><span class="label">Browsers synced</span><b id="peers">–</b><small>Current / online</small></div>
-<div class="kpi"><span class="label">DNS refusals</span><b id="hits">–</b><small>Includes demo queries</small></div>
+<div class="kpi"><span class="label">DNS refusals</span><b id="hits">–</b><small>Local blocks, including DNS tests</small></div>
 </div>
 <div class="demo line"><div class="hint"><b id="demoTitle">Try a safe, offline demo</b>
 <p id="demoText">Use three fictional domains to see how one report becomes a shared rule.</p></div>
-<div class="buttons"><button id="load" disabled>Load demo</button><button class="ghost" id="probe">Test DNS</button></div>
+<div class="buttons"><button id="load" disabled>Load demo</button><button class="ghost" id="probe" disabled>Test demo DNS</button></div>
 <div style="width:100%" hidden id="answer" class="out" role="status"></div></div>
 <div id="toast" hidden class="notice" role="status"></div>
 <div class="split"><div class="stack">
@@ -83,7 +83,9 @@
 <div class="stack">
 <section class="panel"><div class="line"><h3>Connected protection</h3></div>
 <div class="row"><div class="line"><b>DNS filter</b><span class="pill" id="dns"></span></div>
-<p class="dim" id="dnsinfo"></p></div>
+<p class="dim" id="dnsinfo"></p>
+<p class="dim" id="lastQuery"></p>
+<p class="dim" id="lastRefusal"></p></div>
 <div class="row"><div class="line"><b>Browser feed</b><span class="pill" id="feed"></span></div>
 <div id="clients"></div>
 <details class="instructions" style="margin-top:12px" id="setup"><summary>Pair a browser</summary>
@@ -120,7 +122,7 @@ const safe=v=>String(v??'').replaceAll('&','&amp;').replaceAll('<','&lt;').repla
 const empty=t=>'<div class="empty">'+safe(t)+'</div>';
 const draw=(id,html)=>{if($(id)._last!==html){$(id).innerHTML=html;$(id)._last=html;}};
 const write=(id,text)=>{$(id).textContent=text;};
-let current,delay,epoch=0;
+let current,delay,lastTest,epoch=0;
 function notify(text){write('toast',text);$('toast').hidden=false;clearTimeout(delay);delay=setTimeout(()=>$('toast').hidden=true,6000);}
 async function api(data){
  const opt=data?{method:'POST',headers:{'X-PhishTrace':'{{TOKEN}}','Content-Type':'application/json'},body:JSON.stringify(data)}:{};
@@ -131,20 +133,24 @@ async function api(data){
 const pill=(id,text,ok)=>{write(id,text);$(id).className='pill '+(ok?'on':'off');};
 function renderCases(){
  if(!current)return;
+ if(lastTest&&lastTest.hits!==current.hits)lastTest=null;
+ $('answer').hidden=!lastTest?.demo;
  const filtered=current.cases.filter(c=>$('filter').value==='All'||$('filter').value===c.status);
  draw('cases',filtered.map(c=>{
  const btn=(a,t,cl='ghost')=>'<button class="'+cl+'" data-case="'+c.id+'" data-action="'+a+'">'+t+'</button>';
  const obs=current.latest[c.host];
  const context=obs?'<p class="dim">'+[obs.brand,obs.ip,obs.registrar,obs.created,obs.ml_prob?('ML '+Math.round(Number(obs.ml_prob)*100)+'%'):''].filter(Boolean).map(safe).join(' · ')+'</p>':'';
  const actions=c.status==='Review'?btn('confirm','Confirm &amp; block','')+btn('dismiss','Dismiss'):
- c.status==='Contained'?btn('revoke','Revoke block'):btn('reopen','Reopen');
+ c.status==='Contained'?(current.dns?btn('probe','Test DNS'):'')+btn('revoke','Revoke block'):btn('reopen','Reopen');
+ const result=c.status==='Contained'&&lastTest?.host===c.host&&!lastTest.demo?
+ '<div class="out" role="status">'+safe(lastTest.message)+'</div>':'';
  const kind=c.status==='Contained'?'phishing':'genuine';
  const feedback=c.status==='Review'||!c.trainable?'':'<div class="buttons feedback">'+
  (c.ml_label==null?btn(kind,'Verify '+kind+' for ML'):
  '<small>ML verified · '+(c.ml_label?'phishing':'genuine')+'</small>'+btn('remove','Remove label'))+'</div>';
  return '<article class="row"><div class="line"><div class="host">'+safe(c.host)+'</div><span class="pill '+safe(c.status)+'">'+safe(c.status)+'</span></div>'+
- '<p class="dim">#'+c.id+' · '+safe(c.src)+' · '+c.reports+(c.reports===1?' report':' reports')+' · '+c.hits+' DNS refusals</p><p>'+safe(c.reason)+'</p>'+context+'<div class="buttons reviewBtns">'+actions+
- '<a href="/api/evidence?host='+encodeURIComponent(c.host)+'">Evidence ↓</a></div>'+feedback+'</article>';
+ '<p class="dim">#'+c.id+' · '+safe(c.src)+' · '+c.reports+(c.reports===1?' report':' reports')+' · '+c.hits+(c.hits===1?' DNS refusal':' DNS refusals')+'</p><p>'+safe(c.reason)+'</p>'+context+'<div class="buttons reviewBtns">'+actions+
+ '<a href="/api/evidence?host='+encodeURIComponent(c.host)+'">Evidence ↓</a></div>'+result+feedback+'</article>';
  }).join('')||empty('No cases here. Load the demo or submit a domain for review.'));
 }
 function renderLearning(m){
@@ -181,7 +187,10 @@ async function refresh(){
  write('peers',online.filter(p=>p.revision===v.revision).length+' / '+online.length);
  write('pending',v.alerts);write('rules',v.hosts.length);write('hits',v.hits);write('rev','Rule revision '+v.revision);
  pill('dns',v.dns?'Listening':'Offline',v.dns);
- write('dnsinfo',v.dns?v.dns+' · Only queries sent here are filtered. '+(v.upstream?'System DNS settings are unchanged.':'No upstream found. Demo only.'):'Check the service error above.');
+ write('dnsinfo',v.dns?v.dns+' · Only queries sent here are filtered. '+(v.upstream?'System DNS settings are unchanged.':'No upstream found. Local rules and demo still work.'):'Check the service error above.');
+ write('lastQuery',v.last_query?'Last DNS query · '+new Date(v.last_query.stamp*1000).toLocaleTimeString()+' · '+v.last_query.outcome:
+  v.dns?'No DNS queries received since startup.':'');
+ write('lastRefusal',v.last_refusal?'Last local refusal · '+v.last_refusal.host+' · '+new Date(v.last_refusal.stamp*1000).toLocaleString():'');
  pill('feed',v.feed_port?'Ready':'Offline',v.feed_port);
  draw('clients',v.clients.map(p=>'<p class="dim mono">'+safe(p.kind)+' '+safe(p.client.slice(0,6))+' · '+(v.now-p.stamp>150?'Offline':p.revision===v.revision?'Synced':'Sync pending')+'</p>').join('')||'<p class="dim">No paired clients yet. Browser protection requires the extension.</p>');
  $('load').disabled=false;
@@ -190,19 +199,35 @@ async function refresh(){
  write('demoTitle',v.demo?'Demo  /  '+v.demo_host:'Try a safe, offline demo');
  const test=v.cases.find(c=>c.host===v.demo_host);
  write('demoText',!v.demo?'Use three fictional domains to see how one report becomes a shared rule.':
- test?.status==='Contained'?'Test DNS for a refusal. Revoke the block below and test again.':
- test?.status==='Closed'?'Test DNS again. The demo domain should resolve. Clear the demo when finished.':
- 'Test DNS, confirm the demo case below and test again. Only the confirmed domain should be blocked.');
+ test?.status==='Contained'?'Test demo DNS to see a refusal. Revoke the block below and test again.':
+ test?.status==='Closed'?'Test demo DNS again. The demo domain should resolve. Clear the demo when finished.':
+ 'Test demo DNS, confirm the demo case below and test again. Only the confirmed domain should be blocked.');
  renderCases();
  renderLearning(v.learning);
  write('groupCount',v.campaigns.length+(v.campaigns.length===1?' group':' groups'));
  draw('campaigns',v.campaigns.map(g=>'<div class="row"><div class="line"><b>'+safe(g.brand)+'</b><small class="mono">#'+safe(g.group)+'</small></div><div class="links">'+g.domains.map(d=>'<p class="host">'+safe(d)+' · <a href="/protection?host='+encodeURIComponent(d)+'">Review</a></p>').join('')+'</div><p class="dim">'+safe(g.ip)+' · '+safe(g.registrar)+' · '+safe(g.day)+'</p></div>').join('')||empty('No matching groups in the latest saved scans.'));
  draw('activity',v.events.map(e=>'<div class="row log"><small>'+new Date(e.stamp*1000).toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'})+'</small><div><b>'+safe(e.action)+'</b><p class="host">'+safe(e.host)+'</p><small>'+safe(e.detail)+'</small></div></div>').join('')||empty('New reports and decisions will appear here.'));
- }catch(e){pill('live','Disconnected',false);$('load').disabled=true;}
+ }catch(e){if(start!==epoch)return;pill('live','Disconnected',false);$('load').disabled=true;}
 }
 const wrap=fn=>async e=>{e.preventDefault();try{await fn(e);await refresh();}catch(err){notify(err.message);}};
-$('load').onclick=wrap(async()=>{await api({task:'demo',remove:current.demo});$('filter').value='All';$('answer').hidden=true;});
-$('probe').onclick=wrap(async()=>{const out=await api({task:'probe'});$('answer').hidden=false;write('answer','Last DNS test  /  '+current.demo_host+'  →  '+out.result);});
+$('load').onclick=wrap(async()=>{await api({task:'demo',remove:current.demo});$('filter').value='All';lastTest=null;});
+async function testDns(host,demo=false){
+ lastTest=null;
+ renderCases();
+ const out=await api({task:'probe',host});
+ if(out.host!==host||!Number.isInteger(out.hits)||!Number.isInteger(out.host_hits))
+  throw new Error('Restart PhishTrace with the updated DNS files and reload this page.');
+ ++epoch;
+ current.hits=out.hits;
+ const row=current.cases.find(c=>c.host===host);
+ if(row)row.hits=out.host_hits;
+ write('hits',out.hits);
+ const message=out.result+' · Host refusals '+out.previous+' → '+out.host_hits+' · Total '+out.hits;
+ lastTest={host,hits:out.hits,message,demo};
+ if(demo)write('answer',host+' → '+message);
+ renderCases();
+}
+$('probe').onclick=wrap(()=>testDns(current.demo_host,true));
 $('filter').onchange=renderCases;
 $('report').onsubmit=wrap(async()=>{await api({task:'report',host:$('host').value});$('filter').value='All';$('host').value='';notify('Report recorded. The reviewer controls blocking.');});
 $('cases').addEventListener('click',e=>{ if(e.target.closest('[data-case]')) decide(e); });
@@ -211,6 +236,7 @@ const decide=wrap(async e=>{
  if(!b)return;
  const c=current.cases.find(c=>c.id===Number(b.dataset.case));
  const action=b.dataset.action;
+ if(action==='probe')return testDns(c.host);
  if(['phishing','genuine','remove'].includes(action)){
   const question=action==='remove'?'Remove this label? An active model trained on it will revert to the original.':
    'Have you independently verified '+c.host+' as '+action+'? This adds the host to local training.';
@@ -221,7 +247,7 @@ const decide=wrap(async e=>{
  }
  if(action==='confirm'&&!confirm('Confirm the evidence for '+c.host+'? This will publish the exact host to paired clients and DNS.'))return;
  await api({task:'decision',action,host:c.host,id:c.id});
- if(c.host===current.demo_host)$('answer').hidden=true;
+ if(lastTest?.host===c.host)lastTest=null;
  notify({confirm:'Rule published. Paired clients apply it on sync.',dismiss:'Report dismissed.',revoke:'Block revoked. Paired clients remove it on sync.',reopen:'Case reopened.'}[action]);
 });
 $('compare').onclick=wrap(async()=>{await api({task:'compare'});notify('Comparing models locally.');});
@@ -229,5 +255,7 @@ $('restore').onclick=wrap(async()=>{if(confirm('Restore the original model? Veri
 $('copy').onclick=wrap(async()=>{const {key}=await api({task:'pair'});try{await navigator.clipboard.writeText(key);notify('Pairing key copied. Paste it in the extension.');}catch(e){$('feedKey').value=key;$('feedKey').hidden=false;$('feedKey').select();}});
 $('rotate').onclick=wrap(async()=>{if(confirm('Disconnect all clients? Old rules stay on offline browsers until they pair or unpair.')){await api({task:'rotate'});$('feedKey').value='';$('feedKey').hidden=true;notify('New key created. Pair clients again.');}});
 $('host').value=new URLSearchParams(location.search).get('host')||'';
+window.addEventListener('focus',refresh);
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)return refresh();});
 refresh();setInterval(refresh,5000);
 </script>

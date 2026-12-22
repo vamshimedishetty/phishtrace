@@ -120,6 +120,35 @@ class Cases(unittest.TestCase):
             self.assertEqual(original(server.address,q)[:4],q[:2]+b'\x81\x80')
             self.assertEqual(original(server.address,q,True)[:4],q[:2]+b'\x81\x80')
 
+    def test_dns_refusals_count_exact_rule_only(self):
+        host = 'rule.example'
+        server = dns.Resolver(self.store, 0, upstream=('127.0.0.1', 1))
+        self.addCleanup(server.close)
+        self.store.decide(host, 'confirm', self.store.report(host))
+        # A generic server refusal for an unsupported query is not a rule hit.
+        self.assertEqual(dns.exchange(server.address, dns.request_for('other.example',255))[3]&15,5)
+        self.assertEqual(self.store.view()['hits'],0)
+        for total,kind in enumerate([255,1,28,65],1):
+            reply=dns.exchange(server.address,dns.request_for(host.upper(),kind))
+            self.assertEqual(reply[3]&15,5)
+            self.assertEqual(self.store.view()['hits'],total)
+        self.assertEqual(Store(self.folder.name).view()['cases'][0]['hits'],4)
+
+    def test_upstream_refused_is_distinct_from_a_local_block(self):
+        engine=dns.Filter(self.store,('127.0.0.1',1))
+        def refused(addr,req,tcp):
+            return req[:2]+b'\x81\x85'+req[4:]
+        with patch('resolver.exchange',side_effect=refused) as forward:
+            self.assertEqual(engine.answer(dns.request_for('other.example'))[3]&15,5)
+            self.assertEqual(engine.last_query['outcome'],'REFUSED by upstream DNS')
+            self.assertEqual(set(engine.last_query),{'stamp','outcome'})
+            # A dashboard query stays local even if the rule has just been withdrawn.
+            self.assertEqual(engine.answer(dns.request_for('other.example',recursive=False))[3]&15,2)
+            self.assertEqual(forward.call_count,1)
+        view=self.store.view()
+        self.assertIsNone(view['last_refusal'])
+        self.assertEqual(view['hits'],0)
+
     def test_no_open_resolver_or_fragments(self):
         with self.assertRaises(ValueError): dns.Resolver(self.store,0,'0.0.0.0/0')
         f=dns.Filter(self.store,None)
@@ -317,6 +346,52 @@ class HTTP(unittest.TestCase):
         self.action(task='decision',action='revoke',id=n,host=DEMO)
         self.assertIn('Allowed',self.action(task='probe')['result'])
         self.assertEqual(sync('b',1),dict(revision=2,hosts=[]))
+
+    def test_external_dns_updates_dashboard_without_a_probe(self):
+        host='reviewed.example'
+        self.action(task='report',host=host)
+        self.action(task='decision',action='confirm',host=host,id=app.STORE.detail(host)['case']['id'])
+        def dashboard():
+            return json.loads(request(self.port,'/api/protection')[1])
+        self.assertIsNone(dashboard()['last_query'])
+        # Send an external UDP A lookup with an EDNS OPT record and client cookie.
+        base=dns.request_for(host)
+        option=b'\x00\x0a\x00\x08abcdefgh'
+        opt=b'\0\x00\x29\x04\xd0'+bytes(4)+len(option).to_bytes(2,'big')+option
+        query=base[:10]+b'\0\1'+base[12:]+opt
+        for n,q in enumerate((query,base),1):
+            response=dns.exchange(app.HUB.dns.address,q)
+            self.assertEqual(response[:2],q[:2])
+            self.assertEqual(response[3]&15,5)
+            view=dashboard()
+            self.assertEqual(view['last_query']['outcome'],'REFUSED by PhishTrace')
+            self.assertEqual(view['last_refusal']['host'],host)
+            self.assertEqual((view['hits'],view['cases'][0]['hits']),(n,n))
+
+    def test_probe_returns_committed_totals_for_the_requested_host(self):
+        selected='reviewed.example'
+        self.action(task='demo')
+        for host in (DEMO, selected):
+            self.action(task='report',host=host)
+            self.action(task='decision',action='confirm',host=host,id=app.STORE.detail(host)['case']['id'])
+        self.assertEqual(app.STORE.view()['hits'],0)
+        def check(host,case_total,all_total):
+            result=self.action(task='probe', **({} if host==DEMO else {'host':host}))
+            self.assertEqual(result['host'],host)
+            self.assertEqual(result['result'],'REFUSED · blocked')
+            self.assertEqual((result['host_hits'],result['hits']),(case_total,all_total))
+            view=json.loads(request(self.port,'/api/protection')[1])
+            self.assertEqual(view['hits'],all_total)
+            self.assertEqual(next(c['hits'] for c in view['cases'] if c['host']==host),case_total)
+        check(DEMO,1,1)
+        check(selected,1,2)
+        check(selected,2,3)
+        self.action(task='demo',remove=True)
+        check(selected,3,3)
+        headers={'X-PhishTrace':app.CSRF}
+        for host in ('unknown.example','https://reviewed.example',''):
+            self.assertEqual(request(self.port,'/api/protection',{'task':'probe','host':host},headers)[0],400)
+        self.assertEqual(app.STORE.view()['hits'],3)
 
     def test_new_page_logic(self):
         if not shutil.which('node'):

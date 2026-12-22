@@ -14,9 +14,9 @@ Open [Protection](http://127.0.0.1:8090/protection). Keep the terminal running a
 ## Try the demo in one minute
 
 1. In **Protection** click **Load demo**. You will see a case for verify.riverbank.test and a possible campaign with two related names. The third name shares its IP but has a different registration date and stays out of the group.
-2. Click **Test DNS**. The local resolver returns the reserved demonstration address 192.0.2.25.
-3. Select **Confirm & block** on the fictional case and confirm. Click **Test DNS** again. The real UDP query now returns **REFUSED**. You can also paste verify.riverbank.test in **Check a link** to see the local rule alongside the ML score.
-4. Download **Evidence** to see the case, initial scan snapshot, latest observations and timeline. Select **Revoke block**, then **Test DNS**. The address resolves again.
+2. Click **Test demo DNS**. The local resolver returns the reserved demonstration address 192.0.2.25.
+3. Select **Confirm & block** on the fictional case and confirm. Click **Test demo DNS** again. The UDP query now returns **REFUSED**. Each refusal adds one to the case and the dashboard total. You can also paste verify.riverbank.test in **Check a link** to see the local rule alongside the ML score.
+4. Download **Evidence** to see the case, initial scan snapshot, latest observations and timeline. Select **Revoke block**, then **Test demo DNS**. The address resolves again.
 5. **Clear demo** removes synthetic cases, events and sample observations. It also withdraws any active demo rule. Use .test only for these examples. No candidate website is opened.
 
 ## Pair Firefox on Kali
@@ -89,9 +89,15 @@ Leave the tunnel open and pair the second extension with the same key. Only use 
 
 ## DNS scope
 
+**Blocked hosts** counts active rules. **DNS refusals** counts DNS queries denied by those rules, including tests. Publishing a rule or blocking a page in the extension alone leaves this count unchanged. Clearing the demo removes its sample counts.
+
+Use **Test DNS** on a **Contained** case to query that exact hostname. The test sends one local, non-recursive A query and displays the saved count before and after. It never opens the site or forwards the query. **Test demo DNS** in the banner always tests verify.riverbank.test.
+
 The default DNS proxy accepts TCP and UDP on 127.0.0.1 port 15353. Test it independently with this optional command if dig is installed.
 
-    dig @127.0.0.1 -p 15353 verify.riverbank.test A
+    dig @127.0.0.1 -p 15353 verify.riverbank.test. A +tries=1
+
+Return to **Protection** after running the command. The page refreshes on focus and every five seconds. Check **Connected protection → DNS filter** for the latest query time and outcome, and the last hostname counted by a local rule. An upstream refusal leaves the local counters unchanged. If the query time did not change, check that the listening address and port match the server shown by dig. A connection error means the client did not receive a DNS response.
 
 For a controlled lab network, the following example assumes the Kali machine already owns 192.168.50.10 on that /24. Replace this example with your private lab interface. The service limits clients to that subnet. Do not use it on a shared network without the administrator's permission.
 

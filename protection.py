@@ -243,11 +243,27 @@ class Store:
     def blocked(self,host):
         return self.decision(host)=='Contained'
 
-    def hit(self,host):
+    def record_dns_refusal(self, host):
+        """Only refuse under a local rule if the same transaction records the hit."""
+        try:
+            host = hostname(host)
+        except ValueError:
+            return False
         with self.db(True) as db:
-            if db.execute("SELECT 1 FROM cases WHERE host=? AND status='Contained'",(host,)).fetchone():
-                db.execute("""INSERT INTO hits VALUES(?,1,?) ON CONFLICT(host)
-                              DO UPDATE SET amount=amount+1,stamp=excluded.stamp""",(host,int(time.time())))
+            result = db.execute("""
+                INSERT INTO hits(host,amount,stamp)
+                SELECT host,1,? FROM cases WHERE host=? AND status='Contained'
+                ON CONFLICT(host) DO UPDATE SET amount=hits.amount+1,stamp=excluded.stamp
+            """, (time.time(), host))
+            return result.rowcount == 1
+
+    def dns_counts(self, host):
+        with self.db() as db:
+            return dict(db.execute("""
+                SELECT coalesce(sum(amount),0) AS hits,
+                       coalesce(sum(CASE WHEN host=? THEN amount END),0) AS host_hits
+                FROM hits
+            """, (host,)).fetchone())
 
     def _feed(self,db):
         return {'revision':int(self._value(db,'revision')),
@@ -328,6 +344,7 @@ class Store:
         with self.db() as db:
             runs = [json.loads(r[0]) for r in db.execute("SELECT record FROM observations")]
             evidence={r['candidate_domain']:r for r in runs}
+            last=db.execute("SELECT host,stamp FROM hits ORDER BY stamp DESC LIMIT 1").fetchone()
             return dict(self._feed(db),latest=evidence,cases=[dict(r, trainable=not r['demo'] and can_label(r['host'])) for r in db.execute(
                 """SELECT c.*,coalesce(h.amount,0) AS hits,m.label AS ml_label FROM cases c
                  LEFT JOIN hits h USING(host) LEFT JOIN ml_labels m USING(host)
@@ -338,6 +355,7 @@ class Store:
                 events=[dict(r) for r in db.execute("SELECT * FROM events ORDER BY id DESC LIMIT 80")],
                 clients=[dict(r) for r in db.execute("SELECT * FROM peers ORDER BY stamp DESC")],
                 hits=db.execute("SELECT coalesce(sum(amount),0) FROM hits").fetchone()[0],
+                last_refusal=dict(last) if last else None,
                 now=int(time.time()))
 
     def hosts_text(self, only=None):

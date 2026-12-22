@@ -5,7 +5,8 @@ import socket
 import socketserver
 import struct
 import threading
-from protection import DEMO, DEMO_HOSTS
+import time
+from protection import DEMO, DEMO_HOSTS, hostname
 
 H = struct.Struct('!6H')
 
@@ -32,8 +33,8 @@ def question(data):
     return '.'.join(parts),typ,cls,i+4
 
 
-def request_for(host, typ=1):
-    return (H.pack(secrets.randbelow(65536),256,1,0,0,0)
+def request_for(host, typ=1, *, recursive=True):
+    return (H.pack(secrets.randbelow(65536),256 if recursive else 0,1,0,0,0)
             +b''.join(bytes([len(x)])+x.encode('ascii') for x in host.split('.'))
             +b'\0'+struct.pack('!HH',typ,1))
 
@@ -75,6 +76,12 @@ def system_upstream():
 class Filter:
     def __init__(self,store,upstream):
         self.store,self.upstream=store,upstream
+        self.last_query=None
+
+    def _observed(self, response, outcome):
+        # Only a time and outcome are kept in memory for general DNS traffic.
+        self.last_query=dict(stamp=time.time(),outcome=outcome)
+        return response
 
     def answer(self,pkt,tcp=False):
         if len(pkt)<12 or pkt[2]&128:
@@ -92,31 +99,35 @@ class Filter:
             elif end!=len(pkt):
                 raise ValueError()
         except ValueError:
-            return H.pack(tx,base|1,0,0,0,0)
-        def reply(code,answer=b''):
-            return H.pack(tx,base|code,1,int(bool(answer)),0,0)+pkt[12:end]+answer
-        if cls!=1 or typ in (251,252,255):
-            return reply(5)
-        if self.store.blocked(host):
-            self.store.hit(host)
-            return reply(5)
+            return self._observed(H.pack(tx,base|1,0,0,0,0),'Malformed DNS query')
+        def reply(code,outcome,answer=b''):
+            response=H.pack(tx,base|code,1,int(bool(answer)),0,0)+pkt[12:end]+answer
+            return self._observed(response,outcome)
+        if cls!=1:
+            return reply(5,'Unsupported DNS class')
+        if self.store.record_dns_refusal(host):
+            return reply(5,'REFUSED by PhishTrace')
+        if typ in (251,252,255):
+            return reply(5,'Unsupported DNS query type')
         if host in DEMO_HOSTS:
             if typ!=1:
-                return reply(0)
-            return reply(0,b'\xc0\x0c'+struct.pack('!HHIH',1,1,0,4)+socket.inet_aton('192.0.2.25'))
+                return reply(0,'Demo allowed')
+            return reply(0,'Demo allowed',b'\xc0\x0c'+struct.pack('!HHIH',1,1,0,4)+socket.inet_aton('192.0.2.25'))
         if host.endswith('.test') or host=='test':
-            return reply(3)
-        if not self.upstream:
-            return reply(2)
+            return reply(3,'Unknown test name')
+        # Dashboard tests must stay local even if a rule is revoked in flight.
+        if not flags & 0x0100 or not self.upstream:
+            return reply(2,'No local answer')
         try:
             upstream_id=secrets.token_bytes(2)
             response=exchange(self.upstream,upstream_id+pkt[2:],tcp)
             if (len(response)<12 or response[:2]!=upstream_id or not response[2]&128
                     or question(response)[:3]!=(host,typ,cls)):
-                return reply(2)
-            return pkt[:2]+response[2:]
+                return reply(2,'Invalid upstream response')
+            outcome='REFUSED by upstream DNS' if response[3]&15==5 else 'Answered by upstream DNS'
+            return self._observed(pkt[:2]+response[2:],outcome)
         except (OSError,ValueError,struct.error):
-            return reply(2)
+            return reply(2,'Upstream DNS error')
 
 
 class _Request(socketserver.BaseRequestHandler):
@@ -193,13 +204,20 @@ class Resolver:
             server.allowed=net.network
             threading.Thread(target=server.serve_forever, args=(0.1,),daemon=True).start()
 
-    def probe(self):
-        query=request_for(DEMO)
+    def probe(self, host=DEMO):
+        host=hostname(host)
+        if host!=DEMO and not self.engine.store.blocked(host):
+            raise ValueError("Select a currently blocked host to test its DNS rule.")
+        query=request_for(host,recursive=False)
         res=exchange(self.address,query)
-        if res[:2]!=query[:2] or question(res)[:3]!=(DEMO,1,1):
+        if res[:2]!=query[:2] or question(res)[:3]!=(host,1,1):
             raise ValueError('Unexpected DNS reply.')
         flags=H.unpack_from(res)[1]
-        return {5:'REFUSED · blocked',0:'Allowed · 192.0.2.25'}.get(flags&15,'DNS error')
+        if flags & 15 == 5:
+            return 'REFUSED · blocked'
+        if host == DEMO and flags & 15 == 0:
+            return 'Allowed · 192.0.2.25'
+        return 'DNS test failed. Refresh the case and check the rule.'
 
     def close(self):
         for server in (self.tcp,self.udp):

@@ -87,6 +87,7 @@ class Hub:
 
     def view(self):
         return dict(self.store.view(),dns='%s:%s'%self.dns.address if self.dns else None,
+                    last_query=self.dns.engine.last_query if self.dns else None,
                     upstream=bool(self.dns and self.dns.engine.upstream),
                     feed_port=self.feed.server_port if self.feed else None,errors=self.errors,
                     demo_host=DEMO, learning=self.learning.status())
@@ -114,7 +115,13 @@ class Hub:
         elif task=='probe':
             if not self.dns:
                 raise ValueError("Local DNS is unavailable.")
-            return {'result':self.dns.probe()}
+            host=hostname(d.get('host',DEMO))
+            before=self.store.dns_counts(host)
+            result=self.dns.probe(host)
+            counts=self.store.dns_counts(host)
+            if result.startswith('REFUSED') and counts['host_hits']<=before['host_hits']:
+                raise ValueError("DNS returned REFUSED but no new local refusal was recorded for " + host + ".")
+            return dict(counts,host=host,result=result,previous=before['host_hits'])
         else:
             raise ValueError('Unknown command.')
         return {'ok':True}
