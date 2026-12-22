@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>Website blocked · PhishTrace</title>
+  <link rel="icon" href="shield.svg">
+  <style>
+    *{box-sizing:border-box}
+    body{margin:0;min-height:100vh;display:grid;place-items:center;padding:20px;
+         background:#f2f7f5;color:#172d26;font:16px/1.55 system-ui,sans-serif}
+    main{max-width:510px;width:100%;background:white;border:1px solid #d8e5de;
+         border-radius:20px;padding:clamp(22px,6vw,42px);box-shadow:0 14px 45px #1738290d}
+    header{display:flex;align-items:center;gap:12px;font:700 18px monospace}
+    span{color:#007c59}
+    h1{margin:28px 0 12px;font-size:clamp(26px,6vw,34px);line-height:1.15;letter-spacing:-.04em}
+    code{display:block;margin:20px 0;padding:14px 16px;border-radius:9px;border:1px solid #f2cfc9;
+         background:#fff4f1;color:#962919;font:bold 15px/1.5 monospace;overflow-wrap:anywhere}
+    code[hidden]{display:none}
+    p{margin:0;color:#435c53}
+    button{margin-top:24px;padding:12px 22px;font:600 15px system-ui,sans-serif;cursor:pointer;
+           border:0;border-radius:9px;background:#006b50;color:white}
+    button:hover{background:#00543f}
+    button:focus-visible{outline:3px solid #118269;outline-offset:4px}
+    small{display:block;margin-top:20px;color:#527064}
+  </style>
+  <script src="blocked.js" defer></script>
+</head>
+<body>
+  <main>
+    <header><img src="shield.svg" alt="" width="42" height="42"><div>~/phish<span>trace</span></div></header>
+    <h1>Website blocked</h1>
+    <p>This address matches a rule on your PhishTrace blocklist.</p>
+    <code id="host" hidden></code>
+    <p id="advice">If you think this is a mistake, ask the person managing your blocklist to review the domain.</p>
+    <button id="close" type="button">Close this tab</button>
+    <small>Browser protection · Checked locally</small>
+  </main>
+</body>
+</html>

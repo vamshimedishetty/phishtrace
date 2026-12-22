@@ -24,12 +24,32 @@ Open [Protection](http://127.0.0.1:8090/protection). Keep the terminal running a
 1. In Firefox 128 or newer, open `about:debugging#/runtime/this-firefox`. Choose **Load Temporary Add-on** and select `extension/firefox/manifest.json` from the updated checkout. Load it again after restarting Firefox.
 2. In PhishTrace open **Protection → Pair a browser → Copy pairing key**.
 3. In the browser extensions menu open **PhishTrace Protection**, paste the key, and click **Pair this browser**. If prompted, grant its local 127.0.0.1 permission. Keep the key private.
-4. The extension refreshes approximately every minute while active. Use **Sync now** after a decision for an immediate check. The dashboard shows clients that acknowledged the current rule revision within the last 150 seconds. After confirming a demo case and syncing, its exact hostname is blocked for HTTP and HTTPS page or frame navigation. A browser may show its own blocked-request page. An unblocked .test name normally cannot load a website. Use **Test DNS** to demonstrate the difference.
+4. The extension refreshes approximately every minute while active. Use **Sync now** after a decision for an immediate check. The dashboard shows clients that acknowledged the current rule revision within the last 150 seconds. After confirming a demo case and syncing, its exact hostname is blocked for HTTP and HTTPS page or frame navigation.
 5. **Unpair and remove rules** clears that browser's local rules. Disconnecting a device, stopping the server or resetting the pairing key leaves its last rules installed until it syncs again or is unpaired.
 
 If Firefox reports a minimum version of 133, you selected an older copy. In the Kali setup with a separate checkout, run `git -C ~/phishtrace/repo-v71 pull --ff-only origin main` and select `~/phishtrace/repo-v71/extension/firefox/manifest.json`. Keep the whole extension folder together. Its empty `rules.json` file implements [Mozilla's workaround for Firefox 132 and earlier](https://developer.mozilla.org/en-US/docs/Mozilla/Add-ons/WebExtensions/API/declarativeNetRequest/updateDynamicRules). All blocking rules still come from your reviewed cases.
 
 The Chromium build uses the same rules. In chrome://extensions enable Developer mode, select **Load unpacked**, select extension/chromium, and pair it the same way.
+
+### Firefox warnings
+
+After pulling the update, open `about:debugging#/runtime/this-firefox`, select **Reload** on PhishTrace Protection and click **Sync now** in the extension. Check that the extension version is 1.1.0 or later. If the extension was loaded from a separate copy, load the manifest from the updated checkout.
+
+Firefox uses two additional permissions for the warning. The `webNavigation` permission lets the extension see navigation URLs. It compares the hostname of a top-level HTTP or HTTPS visit with the installed rules locally. The `notifications` permission lets it request a desktop alert without displaying the hostname on your lock screen. The extension never sends a browsing log to the server. Only a domain you explicitly submit for review is reported.
+
+To try it, confirm the fictional demo case, sync the browser and open `http://verify.riverbank.test/` in a normal tab. Look for **Website blocked** and the demo hostname. Desktop alerts depend on your notification settings. Embedded frames are blocked silently. The original network rules work independently of the warning page. Revoke the rule and sync when done. A DNS lookup failure for an unblocked .test address is normal.
+
+### Who needs to connect?
+
+| Feature | Extension needed? | Connection needed |
+|---|---|---|
+| Scans, link checks, Email & SMS, incident review, campaign groups, learning and exports | No | The local dashboard runs on Kali. Live scans use public DNS and WHOIS services. |
+| Browser blocking and Firefox warnings | Yes, per protected profile | Installed rules work locally. Each profile needs the feed for pairing, updates and revocations. |
+| Reports from the extension and shared decisions | Yes, for each participating browser | Each browser needs the same paired feed. The reviewer can use the dashboard without the extension. |
+| DNS filtering | No | Only DNS queries sent to the PhishTrace resolver are filtered. |
+| Exported hosts file | No | A static copy works offline after installation. Replace it after rule changes. |
+
+Sharing Wi-Fi does not connect the devices automatically. With the default settings all three services listen only on the Kali machine. For a one-laptop demonstration, pair two separate Firefox profiles with the same local feed.
 
 ## How the five features work together
 
