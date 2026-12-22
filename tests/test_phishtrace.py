@@ -23,7 +23,7 @@ import resolver as dns
 
 ROOT=Path(__file__).resolve().parents[1]
 
-def request(port,path,data=None,headers=None):
+def request(port,path,data=None,headers=None,*,response_headers=None):
     conn=http.client.HTTPConnection('127.0.0.1',port,timeout=6)
     try:
         hdr=dict(headers or {})
@@ -32,6 +32,8 @@ def request(port,path,data=None,headers=None):
             data=json.dumps(data)
         conn.request('GET' if data is None else 'POST',path,data,hdr)
         r=conn.getresponse()
+        if response_headers is not None:
+            response_headers.update(r.getheaders())
         return r.status,r.read()
     finally:
         conn.close()
@@ -176,14 +178,63 @@ class HTTP(unittest.TestCase):
         self.assertEqual(status,200,body)
         return json.loads(body)
 
-    def test_old_and_new_tabs(self):
-        for route in ('/','/run','/watchlist','/message','/message?sample=phish','/check?url=bank.test','/protection'):
+    def test_tabs(self):
+        for route in ('/','/run','/watchlist','/message','/message?sample=phish','/protection'):
             code,html=request(self.port,route)
             self.assertEqual(code,200,route)
-            for link in ['Home','Run a scan','Check a link','Email &amp; SMS','Watchlist','Protection']:
+            for link in ['Home','Run a scan','Email &amp; SMS','Watchlist','Protection']:
                 self.assertIn(link.encode(),html)
+            self.assertNotIn(b'Check a link',html)
+            self.assertNotIn(b'href="/check"',html)
         self.assertNotIn(app.STORE.key().encode(),html)
         self.assertNotIn(b'{{TOKEN}}',html)
+
+    def test_single_links_in_message_form(self):
+        headers={}
+        self.assertEqual(request(self.port,'/check',response_headers=headers)[0],303)
+        self.assertEqual(headers['Location'],'/message')
+        for link in ('bank.test','https://bank.test/verify?x=1&y=2'):
+            api=json.loads(request(self.port,'/api/check?'+urlencode({'url':link}))[1])
+            for path,body in (('/message',urlencode({'text':link})),
+                              ('/check?'+urlencode({'url':link}),None),
+                              ('/check',urlencode({'url':link}))):
+                code,html=request(self.port,path,body)
+                self.assertEqual(code,200)
+                self.assertIn(b'action="/message"',html)
+                self.assertNotIn(b'Check a link',html)
+                self.assertIn(f"{api['ml_percent']}%".encode(),html)
+                self.assertIn(api['verdict'].encode(),html)
+        self.assertIn(b'Links found (2)',request(self.port,'/message',
+                      urlencode({'text':'See https://bank.test and https://bank2.test'}))[1])
+
+    def test_local_form_submissions(self):
+        for host in ('127.0.0.1','localhost'):
+            address=f'{host}:{self.port}'
+            headers={'Host':address,'Sec-Fetch-Site':'same-origin','Sec-Fetch-Mode':'navigate',
+                     'Sec-Fetch-Dest':'document','Origin':'http://'+address}
+            for form in ('/run','/message'):
+                response={}
+                self.assertEqual(request(self.port,form,headers={'Host':address},response_headers=response)[0],200)
+                self.assertEqual(response['Referrer-Policy'],'same-origin')
+            self.assertEqual(request(self.port,'/message','text=bank.test',headers)[0],200)
+            with patch.object(app.Handler,'_start_scan',lambda handler,brand:handler._send(brand)):
+                self.assertEqual(request(self.port,'/run','brand=bank.test',headers),(200,b'bank.test'))
+            for origin in ('null','https://wrong.test'):
+                self.assertEqual(request(self.port,'/message','text=hello',{**headers,'Origin':origin})[0],403)
+
+    def test_top_level_navigation(self):
+        for site in ('cross-site','same-site'):
+            nav={'Sec-Fetch-Site':site,'Sec-Fetch-Mode':'navigate','Sec-Fetch-Dest':'document'}
+            for page in ('/','/protection','/message'):
+                self.assertEqual(request(self.port,page,headers=nav)[0],200)
+            for path in ('/api/check?domain=bank.test','/api/protection','/api/hosts','/download','/status'):
+                self.assertEqual(request(self.port,path,headers=nav)[0],403)
+            for extra in ({'Host':'wrong.test'},{'Origin':'https://wrong.test'},
+                          {'Sec-Fetch-Dest':'iframe'},{'Sec-Fetch-Mode':'cors'}):
+                self.assertEqual(request(self.port,'/protection',headers={**nav,**extra})[0],403)
+            self.assertEqual(request(self.port,'/run','brand=bank.test',nav)[0],403)
+            self.assertEqual(request(self.port,'/api/protection',{'task':'demo'},
+                                     {**nav,'X-PhishTrace':app.CSRF})[0],403)
 
     def test_safety(self):
         self.assertEqual(request(self.port,'/api/protection',{'task':'demo'})[0],403)

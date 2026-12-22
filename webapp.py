@@ -1,7 +1,7 @@
 # PhishTrace v8 - local web app (runs on your own machine,
 # opened in the browser at http://localhost:8090).
 #
-# Pages: Home dashboard - Run a scan - Check a link - Email & SMS
+# Pages: Home dashboard - Run a scan - Email & SMS
 # Analysis - Watchlist - Protection -
 # Results - Report & takedown pack.
 # API: GET /api/check?domain=example.com  (JSON verdict)
@@ -383,7 +383,7 @@ header{{padding:10px 14px 0}} nav{{gap:3px;padding:8px 10px}} nav a{{font-size:1
 </style></head><body>
 <div class="topbar">
 <header><h1>~/phish<span class="accent">trace</span></h1><span>Automated Footprinting &amp; ML-Based Detection of Look-Alike Phishing Domains</span></header>
-<nav><a href="/">Home</a><a href="/run">Run a scan</a><a href="/check">Check a link</a><a href="/message">Email &amp; SMS</a><a href="/watchlist">Watchlist</a><a class="protectnav" href="/protection">Protection</a></nav>
+<nav><a href="/">Home</a><a href="/run">Run a scan</a><a href="/message">Email &amp; SMS</a><a href="/watchlist">Watchlist</a><a class="protectnav" href="/protection">Protection</a></nav>
 </div>
 <main{' class="polished"' if polished else ''}>{body}</main>
 <footer>Checks use DNS, WHOIS and URL text. PhishTrace does not visit candidate sites.
@@ -543,7 +543,6 @@ Confirmed rules go to the local DNS filter and paired browsers.</p>
 </div>
 {listing}
 <p style="margin-top:20px"><a class="btn" href="/run">Run a scan</a>
-&nbsp;<a class="btn ghost" href="/check">Check a link</a>
 &nbsp;<a class="btn ghost" href="/message">Email &amp; SMS analysis</a></p>"""
     return layout("Home", body)
 
@@ -634,45 +633,28 @@ def verdict_for_prob(prob):
         return "suspicious - be careful", "chip-medium"
     return "no strong phishing pattern", "chip-safe"
 
-def page_check(url=""):
-    result = ""
-    if url:
-        url = url if "://" in url else "https://" + url
-        model, features_order, err = get_model()
-        if model is None:
-            result = (f"<div class='scorecard'><p>ML model could not be loaded: {esc(err)}</p>"
-                      "<p class='note'>Activate the project environment and check phishtrace_model.pkl in the project folder.</p></div>")
-        else:
-            prob = pt.ml_score(model, features_order, url, "")
-            pct = round(prob * 100)
-            verdict, cls = verdict_for_prob(prob)
-            host, words, obs = link_observations(url)
-            if STORE.blocked(host):
-                verdict,cls = "Blocked by confirmed rule", "chip-high"
-            items = "".join(f"<li>{esc(o)}</li>" for o in obs)
-            result = f"""
+def link_scorecard(url):
+    """Use the same score and block decision as the JSON link API."""
+    status, result = api_check(url)
+    host = result.get("domain", "")
+    if status != 200:
+        return (f"<div class='scorecard'><p>{esc(result['error'])}</p>"
+                f"<p>{esc(host)} · {policy_badge(host)}</p></div>")
+    pct = result["ml_percent"]
+    _, cls = verdict_for_prob(result["ml_probability"])
+    if result["blocked"]:
+        cls = "chip-high"
+    items = "".join(f"<li>{esc(o)}</li>" for o in result["observations"])
+    return f"""
 <div class="scorecard">
+<h3>Link analysis</h3>
 <div class="big">{pct}%</div>
-<p><span class="chip {cls}">{esc(verdict)}</span></p>
+<p><span class="chip {cls}">{esc(result['verdict'])}</span></p>
 <div class="bar"><div class="bar-fill" style="width:{pct}%"></div></div>
-<p class='note'>URL pattern score from your local model. The score alone cannot confirm phishing.
-The model reads the address text only; it never visits the site. A one-letter
-typo of a real brand can score low here; that family is caught by the brand
-scan (edit distance + WHOIS), not by ML.</p>
+<p class="note">The model scores the address text without visiting the site.
+A low score can miss a one-letter imitation. Use Run a scan to check for similar domains.</p>
 <ul>{items}</ul><p>{esc(host)} · {policy_badge(host)}</p>
 </div>"""
-    body = f"""
-<div class="panel form-panel">
-<h2>Check a link</h2>
-<p>Paste a suspicious link. The ML model scores its address pattern instantly -
-nothing is visited or downloaded.</p>
-<form method="post" action="/check">
-<input type="text" name="url" placeholder="e.g. http://secure-login-verify.example/signin" value="{esc(url)}" required style="width:520px">
-<button type="submit">Check</button>
-</form>
-</div>
-{result}"""
-    return layout("Check a link", body, polished=True)
 
 # ----------------------------------------------------------------------
 # Email & SMS analysis
@@ -862,7 +844,9 @@ def analyse_message(text, sender=""):
 
 def page_message(text="", sender="", analyse=True):
     result = ""
-    if text and analyse:
+    if text and analyse and not sender and URL_RE.fullmatch(text):
+        result = link_scorecard(text)
+    elif text and analyse:
         a = analyse_message(text, sender)
         reasons = "".join(f"<li>{esc(r)}</li>" for r in a["reasons"]) or \
             "<li>No strong phishing indicators found by these checks.</li>"
@@ -896,9 +880,8 @@ official channels before acting.</p>
     body = f"""
 <div class="panel form-panel">
 <h2>Email &amp; SMS analysis</h2>
-<p>Paste a suspicious email or SMS. PhishTrace extracts the links, scores each
-link's address pattern with the ML model, flags lure and urgency words, checks
-for sender mismatch, and gives a plain-language verdict. Nothing is visited.</p>
+<p>Paste an email, an SMS or a single link. PhishTrace scores each link without opening it.
+For messages, it also checks for urgency, OTP requests and sender mismatches.</p>
 <p class="note">Message rules cover English. A low score cannot verify the sender or rule out scams in other languages.</p>
 <div class="sample-row">
 <a class="btn ghost" href="/message?sample=phish">Load sample phishing SMS</a>
@@ -908,8 +891,8 @@ for sender mismatch, and gives a plain-language verdict. Nothing is visited.</p>
 </div>
 <form method="post" action="/message">
 <p><input type="text" name="sender" placeholder="Sender (optional) e.g. ICICI Bank &lt;alerts@icici-verify.test&gt;" value="{esc(sender)}" style="width:640px"></p>
-<p><textarea name="text" placeholder="Paste the full email or SMS text here..." required>{esc(text)}</textarea></p>
-<button type="submit">Analyse message</button>
+<p><textarea name="text" placeholder="Paste an email, SMS or a single link here..." required>{esc(text)}</textarea></p>
+<button type="submit">Analyse</button>
 </form>
 </div>
 {result}"""
@@ -1681,17 +1664,28 @@ class Handler(BaseHTTPRequestHandler):
     def end_headers(self):
         self.send_header("Cache-Control","no-store")
         self.send_header("X-Content-Type-Options","nosniff")
-        self.send_header("Referrer-Policy","no-referrer")
+        # A no-referrer policy can turn the Origin of a local form POST into "null".
+        self.send_header("Referrer-Policy","same-origin")
+        self.send_header("Cross-Origin-Opener-Policy","same-origin")
         self.send_header("X-Frame-Options","DENY")
         self.send_header("Content-Security-Policy","default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; form-action 'self'; base-uri 'none'; object-src 'none'")
         super().end_headers()
 
     def _local(self):
-        host=self.headers.get("Host","")
-        allowed={f'{n}:{self.server.server_port}' for n in ('127.0.0.1','localhost')}
-        origin=self.headers.get('Origin')
-        return (host in allowed and (not origin or origin=='http://'+host)
-                and self.headers.get("Sec-Fetch-Site") not in ("cross-site","same-site"))
+        host = self.headers.get("Host", "").lower()
+        allowed = {f"{name}:{self.server.server_port}" for name in ("127.0.0.1", "localhost")}
+        if host not in allowed or not ipaddress.ip_address(self.client_address[0]).is_loopback:
+            return False
+        if self.headers.get("Origin") not in (None, "http://" + host):
+            return False
+        if self.headers.get("Sec-Fetch-Site") in (None, "none", "same-origin"):
+            return True
+        # A link from another site may open a page, never a form submission,
+        # embedded frame, API, evidence download, or background request.
+        return (self.command == "GET"
+                and self.headers.get("Sec-Fetch-Mode") == "navigate"
+                and self.headers.get("Sec-Fetch-Dest") == "document"
+                and urlparse(self.path).path in {"/", "/protection", "/run", "/watchlist", "/message", "/check"})
 
     def do_GET(self):
         try:
@@ -1813,7 +1807,11 @@ class Handler(BaseHTTPRequestHandler):
         elif u.path == "/run":
             self._send(page_run(suggested=brand))
         elif u.path == "/check":
-            self._send(page_check((q.get("url", [""])[0]).strip()))
+            # Keep old bookmarks usable without a second form.
+            link = q.get("url", [""])[0].strip()
+            if not link:
+                return self._redirect("/message")
+            self._send(page_message(link))
         elif u.path == "/message":
             sample = (q.get("sample", [""])[0]).strip().lower()
             if sample == "phish":
@@ -1881,7 +1879,7 @@ class Handler(BaseHTTPRequestHandler):
             sender = (data.get("sender", [""])[0]).strip()
             self._send(page_message(text, sender))
         elif path == "/check":
-            self._send(page_check((data.get("url", [""])[0]).strip()))
+            self._send(page_message(data.get("url", [""])[0].strip()))
         else:
             self._send(layout("Not found", "<div class='panel empty-state'><h2>Page not found</h2></div>", polished=True), status=404)
 

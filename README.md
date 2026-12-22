@@ -10,7 +10,7 @@ PhishTrace watches the names *around* a brand's real domain and works through fi
 4. **Act** — registrar takedown evidence pack + abuse draft, blocklist export (hosts/Pi-hole format)
 5. **Watch** — saved scans, NEW-domain badges on rescan, watchlist page
 
-Also available are **Check a link** (ML score for one pasted URL), **Email & SMS Analysis** (paste a suspicious message, get a verdict with reasons), and a JSON **API** (`GET /api/check?domain=...`).
+Use **Email & SMS** for a full message or a single link. A link alone shows its ML score and local block status. Messages also get a verdict with reasons. The JSON API remains available at `GET /api/check?domain=...`.
 
 The scanner checks DNS, WHOIS and URL patterns without visiting candidate sites. ML scores indicate which cases deserve attention. A reviewer confirms an exact hostname before distribution.
 
