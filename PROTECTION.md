@@ -1,6 +1,6 @@
 # PhishTrace for Kali Linux
 
-Use **Email & SMS** for messages and individual links. **Protection** brings all five Set 1 features together.
+Use **Check a link** for a single address or **Email & SMS** for messages and individual links. **Protection** brings all five Set 1 features together.
 
 ## Start here
 
@@ -15,7 +15,7 @@ Open [Protection](http://127.0.0.1:8090/protection). Keep the terminal running a
 
 1. In **Protection** click **Load demo**. You will see a case for verify.riverbank.test and a possible campaign with two related names. The third name shares its IP but has a different registration date and stays out of the group.
 2. Click **Test DNS**. The local resolver returns the reserved demonstration address 192.0.2.25.
-3. Select **Confirm & block** on the fictional case and confirm. Click **Test DNS** again. The real UDP query now returns **REFUSED**. You can also paste verify.riverbank.test in **Email & SMS** to see the local rule alongside the ML score.
+3. Select **Confirm & block** on the fictional case and confirm. Click **Test DNS** again. The real UDP query now returns **REFUSED**. You can also paste verify.riverbank.test in **Check a link** to see the local rule alongside the ML score.
 4. Download **Evidence** to see the case, initial scan snapshot, latest observations and timeline. Select **Revoke block**, then **Test DNS**. The address resolves again.
 5. **Clear demo** removes synthetic cases, events and sample observations. It also withdraws any active demo rule. Use .test only for these examples. No candidate website is opened.
 
@@ -45,7 +45,7 @@ The Chromium build uses the same rules. In chrome://extensions enable Developer 
 
 Keep your trusted `phishtrace_model.pkl` and the original `Phishing_Legitimate_full.csv` next to `webapp.py`. The existing Python dependencies are sufficient. If the CSV is missing, you can still score links with the existing model and save verified labels.
 
-1. Open **Protection** and review a case in the incident queue. You can also submit a hostname from **Email & SMS** using **Request review** and then **Report domain**.
+1. Open **Protection** and review a case in the incident queue. You can also submit a hostname from **Check a link** or **Email & SMS** using **Request review** and then **Report domain**.
 2. For a confirmed phishing site, choose **Confirm & block** and then **Verify phishing for ML**. For a verified false positive, choose **Dismiss** and then **Verify genuine for ML**. Leave uncertain cases unlabelled. A block or dismissal alone adds no training data.
 3. The **Continuous ML** panel counts one label per hostname. Training runs in the background after 10 new verified hosts. To compare sooner, select **Compare now** after at least one new label. Keep the app running during the comparison.
 4. Read the last comparison in the panel. A candidate replaces the active model only if F1 increases, accuracy, precision and recall hold or rise, and the false positive rate holds or falls. Changes apply to new web requests and CLI scans. An ongoing scan keeps the model it started with.
@@ -82,7 +82,7 @@ A managed lab resolver that supports a custom upstream port can forward queries 
 ## Data and verification
 
 - The app stores incidents and the pairing key in state/protection.sqlite3. Local scan CSVs and text reports remain in the project directory. Only reviewed hosts, rule revisions and sync metadata are exchanged with paired clients. Members can explicitly submit hostnames.
-- Email & SMS sends pasted links and messages to the local app. The message rules focus on English. A low score cannot establish safety. The original JSON endpoint /api/check?domain=example.test includes the new blocked and protection fields alongside the ML score.
+- Check a link and Email & SMS send pasted links and messages to the local app. The message rules focus on English. A low score cannot establish safety. The original JSON endpoint /api/check?domain=example.test includes the new blocked and protection fields alongside the ML score.
 - Keep your local phishtrace_model.pkl in the project folder. The dashboard, demo and client rules also work before training. The next scoring request picks up the model once it is present.
 - The repository excludes the training dataset and local results. Reported benchmark accuracy measures the supplied dataset, not live coverage.
 - Run the offline tests from the project directory with the command below. The two JavaScript tests use Node 20+ when installed. In a clean checkout without the private model file, the model check is skipped and HTTP tests use a fixed score. The JavaScript tests exercise dashboard logic and extension rules with simulated browser interfaces and a real local Python server. They do not require installing an extension.

@@ -1,7 +1,7 @@
 # PhishTrace v8 - local web app (runs on your own machine,
 # opened in the browser at http://localhost:8090).
 #
-# Pages: Home dashboard - Run a scan - Email & SMS
+# Pages: Home dashboard - Run a scan - Check a link - Email & SMS
 # Analysis - Watchlist - Protection -
 # Results - Report & takedown pack.
 # API: GET /api/check?domain=example.com  (JSON verdict)
@@ -382,7 +382,7 @@ header{{padding:10px 14px 0}} nav{{gap:3px;padding:8px 10px}} nav a{{font-size:1
 </style></head><body>
 <div class="topbar">
 <header><h1>~/phish<span class="accent">trace</span></h1><span>Automated Footprinting &amp; ML-Based Detection of Look-Alike Phishing Domains</span></header>
-<nav><a href="/">Home</a><a href="/run">Run a scan</a><a href="/message">Email &amp; SMS</a><a href="/watchlist">Watchlist</a><a href="/protection">Protection</a></nav>
+<nav><a href="/">Home</a><a href="/run">Run a scan</a><a href="/check">Check a link</a><a href="/message">Email &amp; SMS</a><a href="/watchlist">Watchlist</a><a href="/protection">Protection</a></nav>
 </div>
 <main{' class="polished"' if polished else ''}>{body}</main>
 <footer>Checks use DNS, WHOIS and URL text. PhishTrace does not visit candidate sites.
@@ -547,6 +547,7 @@ Confirmed rules go to the local DNS filter and paired browsers.</p>
 </div>
 {listing}
 <p style="margin-top:20px"><a class="btn" href="/run">Run a scan</a>
+&nbsp;<a class="btn ghost" href="/check">Check a link</a>
 &nbsp;<a class="btn ghost" href="/message">Email &amp; SMS analysis</a></p>"""
     return layout("Home", body)
 
@@ -659,6 +660,21 @@ def link_scorecard(url):
 A low score can miss a one-letter imitation. Use Run a scan to check for similar domains.</p>
 <ul>{items}</ul><p>{esc(host)} · {policy_badge(host)}</p>
 </div>"""
+
+def page_check(url=""):
+    result = link_scorecard(url) if url else ""
+    body = f"""
+<div class="panel form-panel">
+<h2>Check a link</h2>
+<p>Paste a link or domain to see its ML score and local block status. PhishTrace checks the address without opening it.</p>
+<form method="post" action="/check">
+<input type="text" name="url" aria-label="Link or domain" inputmode="url" autocomplete="off"
+       spellcheck="false" placeholder="https://example.test/login" value="{esc(url)}" required style="width:520px;max-width:100%">
+<button type="submit">Check</button>
+</form>
+</div>
+{result}"""
+    return layout("Check a link", body, polished=True)
 
 # ----------------------------------------------------------------------
 # Email & SMS analysis
@@ -1811,11 +1827,7 @@ class Handler(BaseHTTPRequestHandler):
         elif u.path == "/run":
             self._send(page_run(suggested=brand))
         elif u.path == "/check":
-            # Keep old bookmarks usable without a second form.
-            link = q.get("url", [""])[0].strip()
-            if not link:
-                return self._redirect("/message")
-            self._send(page_message(link))
+            self._send(page_check(q.get("url", [""])[0].strip()))
         elif u.path == "/message":
             sample = (q.get("sample", [""])[0]).strip().lower()
             if sample == "phish":
@@ -1883,7 +1895,7 @@ class Handler(BaseHTTPRequestHandler):
             sender = (data.get("sender", [""])[0]).strip()
             self._send(page_message(text, sender))
         elif path == "/check":
-            self._send(page_message(data.get("url", [""])[0].strip()))
+            self._send(page_check(data.get("url", [""])[0].strip()))
         else:
             self._send(layout("Not found", "<div class='panel empty-state'><h2>Page not found</h2></div>", polished=True), status=404)
 

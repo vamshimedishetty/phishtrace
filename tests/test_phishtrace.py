@@ -179,20 +179,26 @@ class HTTP(unittest.TestCase):
         return json.loads(body)
 
     def test_tabs(self):
-        for route in ('/','/run','/watchlist','/message','/message?sample=phish','/protection'):
+        for route in ('/','/run','/check','/watchlist','/message','/message?sample=phish','/protection'):
             code,html=request(self.port,route)
             self.assertEqual(code,200,route)
             for link in ['Home','Run a scan','Email &amp; SMS','Watchlist','Protection']:
                 self.assertIn(link.encode(),html)
-            self.assertNotIn(b'Check a link',html)
-            self.assertNotIn(b'href="/check"',html)
+            self.assertIn(b'<a href="/check">Check a link</a>',html)
+            if route == '/':
+                self.assertIn(b'class="btn ghost" href="/check"',html)
         self.assertNotIn(app.STORE.key().encode(),html)
         self.assertNotIn(b'{{TOKEN}}',html)
 
-    def test_single_links_in_message_form(self):
-        headers={}
-        self.assertEqual(request(self.port,'/check',response_headers=headers)[0],303)
-        self.assertEqual(headers['Location'],'/message')
+    def test_standalone_link_form(self):
+        code,html=request(self.port,'/check')
+        self.assertEqual(code,200)
+        self.assertIn(b'<form method="post" action="/check">',html)
+        self.assertIn(b'name="url"',html)
+        self.assertNotIn(b'name="sender"',html)
+        self.assertNotIn(b'<h3>Link analysis</h3>',html)
+
+    def test_single_links_in_both_forms(self):
         for link in ('bank.test','https://bank.test/verify?x=1&y=2'):
             api=json.loads(request(self.port,'/api/check?'+urlencode({'url':link}))[1])
             for path,body in (('/message',urlencode({'text':link})),
@@ -200,8 +206,9 @@ class HTTP(unittest.TestCase):
                               ('/check',urlencode({'url':link}))):
                 code,html=request(self.port,path,body)
                 self.assertEqual(code,200)
-                self.assertIn(b'action="/message"',html)
-                self.assertNotIn(b'Check a link',html)
+                self.assertIn(b'action="/message"' if path=='/message' else b'action="/check"',html)
+                self.assertIn(b'<h3>Link analysis</h3>',html)
+                self.assertIn(app.esc(link).encode(),html)
                 self.assertIn(f"{api['ml_percent']}%".encode(),html)
                 self.assertIn(api['verdict'].encode(),html)
         self.assertIn(b'Links found (2)',request(self.port,'/message',
@@ -212,11 +219,12 @@ class HTTP(unittest.TestCase):
             address=f'{host}:{self.port}'
             headers={'Host':address,'Sec-Fetch-Site':'same-origin','Sec-Fetch-Mode':'navigate',
                      'Sec-Fetch-Dest':'document','Origin':'http://'+address}
-            for form in ('/run','/message'):
+            for form in ('/run','/check','/message'):
                 response={}
                 self.assertEqual(request(self.port,form,headers={'Host':address},response_headers=response)[0],200)
                 self.assertEqual(response['Referrer-Policy'],'same-origin')
             self.assertEqual(request(self.port,'/message','text=bank.test',headers)[0],200)
+            self.assertEqual(request(self.port,'/check','url=bank.test',headers)[0],200)
             with patch.object(app.Handler,'_start_scan',lambda handler,brand:handler._send(brand)):
                 self.assertEqual(request(self.port,'/run','brand=bank.test',headers),(200,b'bank.test'))
             for origin in ('null','https://wrong.test'):
@@ -225,7 +233,7 @@ class HTTP(unittest.TestCase):
     def test_top_level_navigation(self):
         for site in ('cross-site','same-site'):
             nav={'Sec-Fetch-Site':site,'Sec-Fetch-Mode':'navigate','Sec-Fetch-Dest':'document'}
-            for page in ('/','/protection','/message'):
+            for page in ('/','/protection','/check','/message'):
                 self.assertEqual(request(self.port,page,headers=nav)[0],200)
             for path in ('/api/check?domain=bank.test','/api/protection','/api/hosts','/download','/status'):
                 self.assertEqual(request(self.port,path,headers=nav)[0],403)
@@ -302,6 +310,7 @@ class HTTP(unittest.TestCase):
         self.assertEqual(len(status['clients']),2)
         self.assertTrue(all(c['revision']==1 for c in status['clients']))
         self.assertTrue(json.loads(request(self.port,'/api/check?domain='+DEMO)[1])['blocked'])
+        self.assertIn(b'Blocked by confirmed rule',request(self.port,'/check',urlencode({'url':DEMO}))[1])
         message=request(self.port,'/message',urlencode({'text':'Go to https://'+DEMO+'/'}))[1]
         self.assertIn(b'Confirmed block',message)
         self.assertIn(b'Confirmed by reviewer',request(self.port,'/api/evidence?host='+DEMO)[1])
