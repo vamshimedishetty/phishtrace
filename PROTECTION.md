@@ -57,6 +57,8 @@ To try it, confirm the fictional demo case, sync the browser and open `http://ve
 | DNS filtering | No | Only DNS queries sent to the PhishTrace resolver are filtered. |
 | Exported hosts file | No | A static copy works offline after installation. Replace it after rule changes. |
 
+Connected clients are shown as **Synced** (acknowledged the current revision), **Sync pending** (paired but behind) or **Offline** (no sync for over 150 seconds). A wrong or rotated pairing key is rejected with 401 and receives no rules.
+
 Sharing Wi-Fi does not connect the devices automatically. With the default settings all three services listen only on the Kali machine. For a one-laptop demonstration, pair two separate Firefox profiles with the same local feed.
 
 ## How the five features work together
@@ -66,7 +68,7 @@ Sharing Wi-Fi does not connect the devices automatically. With the default setti
 | Collective response | A paired browser can submit a hostname. The local reviewer decides. Each paired client downloads the same revision, applies it locally, and acknowledges it. |
 | Browser protection | Manifest V3 declarative rules block page and frame requests to confirmed exact hostnames. No browsing history is sent. The lab build supports up to 500 active hosts. |
 | DNS protection | The local DNS proxy applies decisions immediately to queries sent to its port. Allowed requests go to the configured upstream. The demo names are served locally. |
-| Campaign correlation | Groups in the latest scan share a brand, IP, registrar and registration date. The rule excludes unresolved names and records marked brand-owned. Similarity is an investigation lead. |
+| Campaign correlation | Two signals: (1) latest-scan groups share a brand, IP, registrar and registration date, excluding unresolved and brand-owned records; (2) suspicious Email & SMS messages (risk points 30+) store only a privacy-safe lure fingerprint - normalised template words hashed, URLs/numbers removed, never the message body or sender - and domains seen in the same lure template are grouped with the lure words shown. Genuine/low-scoring messages are not recorded. Similarity is an investigation lead, not proof; the reviewer decides. |
 | Automated incident response | HIGH and MEDIUM findings open cases with local alerts and evidence. Manual and browser reports join the queue. Confirmation publishes a rule, updates the API and exports, and records the decision. Revocation withdraws the rule. |
 
 **Human review matters.** The queue cannot confirm cases by vote count or ML score. Review evidence before blocking. Dismiss a false alarm or reopen it for a new review. A repeated report on an already closed case adds an event without automatically overriding the reviewer. Takedown drafts are available in Results. Nothing is sent to a registrar automatically. A local block cannot take a site offline.
@@ -110,6 +112,8 @@ Return to **Protection** after running the command. The page refreshes on focus 
 For a controlled lab network, the following example assumes the Kali machine already owns 192.168.50.10 on that /24. Replace this example with your private lab interface. The service limits clients to that subnet. Do not use it on a shared network without the administrator's permission.
 
     python3 webapp.py --dns-interface 192.168.50.10/24 --dns-port 15353
+
+**Host-only lab test (authorised lab only):** enable VirtualBox Adapter 2 (Host-only) only for this test, start PhishTrace with `--dns-interface <kali-host-only-ip>/24`, point one lab VM's DNS at that address and port 15353, confirm a blocked host returns REFUSED and an allowed host resolves, then revoke and confirm resolution returns. Rollback: stop PhishTrace (Ctrl+C), restore the lab VM's original DNS setting, and turn Adapter 2 OFF again so normal Kali networking returns to NAT-only. Never use this on a PG, college or shared network without the administrator's permission; clients outside the lab /24 are rejected.
 
 A managed lab resolver that supports a custom upstream port can forward queries to that address and port. Set --upstream to a separate approved resolver IP if the default OS resolver would point back to this proxy. Prevent forwarding loops. No router or system settings are changed by these commands. Clients using different resolvers, cached answers or direct IP addresses can bypass this layer. The proxy checks exact question names only. It does not inspect paths or all CNAME targets. This is a teaching implementation for small labs.
 

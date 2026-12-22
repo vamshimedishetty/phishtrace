@@ -73,6 +73,25 @@ def system_upstream():
     return None
 
 
+def validate_interface(interface):
+    """Return the lab network, rejecting public or over-wide DNS interfaces."""
+    net = ipaddress.IPv4Interface(interface)
+    if not net.ip.is_loopback and not any(net.network.subnet_of(ipaddress.ip_network(n))
+        for n in ['10.0.0.0/8','172.16.0.0/12','192.168.0.0/16']):
+        raise ValueError('Choose a loopback or private IPv4 interface.')
+    if net.network.prefixlen < 24:
+        raise ValueError('Limit the DNS lab to one /24 or smaller.')
+    return net
+
+
+def client_allowed(address, allowed):
+    """Only clients inside the authorised lab subnet may use the resolver."""
+    try:
+        return ipaddress.ip_address(address) in allowed
+    except ValueError:
+        return False
+
+
 class Filter:
     def __init__(self,store,upstream):
         self.store,self.upstream=store,upstream
@@ -156,7 +175,7 @@ class Limited(socketserver.ThreadingMixIn):
     daemon_threads=True
     limit=threading.BoundedSemaphore(48)
     def verify_request(self,request,addr):
-        return ipaddress.ip_address(addr[0]) in self.allowed
+        return client_allowed(addr[0], self.allowed)
 
     def process_request(self,request,address):
         if not self.limit.acquire(False):
@@ -181,12 +200,7 @@ class TCP(Limited,socketserver.TCPServer):
 
 class Resolver:
     def __init__(self,store,port=15353,interface='127.0.0.1/32',upstream=None):
-        net=ipaddress.IPv4Interface(interface)
-        if not net.ip.is_loopback and not any(net.network.subnet_of(ipaddress.ip_network(n))
-            for n in ['10.0.0.0/8','172.16.0.0/12','192.168.0.0/16']):
-            raise ValueError('Choose a loopback or private IPv4 interface.')
-        if net.network.prefixlen<24:
-            raise ValueError('Limit the DNS lab to one /24 or smaller.')
+        net=validate_interface(interface)
         host=str(net.ip)
         upstream=upstream or system_upstream()
         if upstream==(host,port):
@@ -209,7 +223,13 @@ class Resolver:
         if host!=DEMO and not self.engine.store.blocked(host):
             raise ValueError("Select a currently blocked host to test its DNS rule.")
         query=request_for(host,recursive=False)
-        res=exchange(self.address,query)
+        # Probe over TCP first: some VM networks deliver loopback UDP but drop
+        # the reply, and a UDP-then-TCP retry would count one probe twice.
+        # Real DNS clients still query over UDP; dig can prove that path.
+        try:
+            res=exchange(self.address,query,tcp=True)
+        except (TimeoutError, OSError):
+            res=exchange(self.address,query)
         if res[:2]!=query[:2] or question(res)[:3]!=(host,1,1):
             raise ValueError('Unexpected DNS reply.')
         flags=H.unpack_from(res)[1]

@@ -852,6 +852,16 @@ def analyse_message(text, sender=""):
             points=max(points,60)
             reasons.append("Confirmed block for " + link['host'] + ". Avoid opening this link.")
     points = max(points, 0)
+    campaign_fingerprint = None
+    if points >= 30:
+        # Privacy-safe campaign evidence: store only a normalised lure
+        # fingerprint for non-official link hosts, never the message body.
+        hosts = [r["host"] for r in link_rows
+                 if registrable_domain(r["host"]) not in KNOWN_OFFICIAL_DOMAINS]
+        try:
+            campaign_fingerprint = STORE.observe_message(text, hosts, points)
+        except Exception:
+            campaign_fingerprint = None
     if points >= 60:
         verdict, cls = "HIGH RISK", "phishing"
     elif points >= 30:
@@ -860,6 +870,7 @@ def analyse_message(text, sender=""):
         verdict, cls = "NO STRONG SIGNALS", "safe"
     return {"verdict": verdict, "class": cls, "points": points,
             "reasons": reasons, "links": link_rows, "urgency": urgency,
+            "campaign_fingerprint": campaign_fingerprint,
             "model_error": err if model is None else None}
 
 def page_message(text="", sender="", analyse=True):
@@ -902,7 +913,7 @@ official channels before acting.</p>
 <h2>Email &amp; SMS analysis</h2>
 <p>Paste an email, an SMS or a single link. PhishTrace scores each link without opening it.
 For messages, it also checks for urgency, OTP requests and sender mismatches.</p>
-<p class="note">Message rules cover English. A low score cannot verify the sender or rule out scams in other languages.</p>
+<p class="note">Message rules cover English. A low score cannot verify the sender or rule out scams in other languages. For suspicious messages, only a privacy-safe lure fingerprint (normalised template words, hashed) is kept locally for campaign grouping - never the message body.</p>
 <div class="sample-row">
 <a class="btn ghost" href="/message?sample=phish">Load sample phishing SMS</a>
 <a class="btn ghost" href="/message?sample=genuine">Load sample genuine SMS</a>

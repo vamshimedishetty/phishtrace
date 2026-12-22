@@ -227,7 +227,7 @@ async function refresh(){
   v.dns?'No DNS queries received since startup.':'');
  write('lastRefusal',v.last_refusal?'Last local refusal · '+v.last_refusal.host+' · '+new Date(v.last_refusal.stamp*1000).toLocaleString():'');
  pill('feed',v.feed_port?'Ready':'Offline',v.feed_port);
- draw('clients',v.clients.map(p=>'<p class="dim mono">'+safe(p.kind)+' '+safe(p.client.slice(0,6))+' · '+(v.now-p.stamp>150?'Offline':p.revision===v.revision?'Synced':'Sync pending')+'</p>').join('')||'<p class="dim">No paired clients yet. Browser protection requires the extension.</p>');
+ draw('clients',v.clients.map(p=>'<p class="dim mono">'+safe(p.kind)+' '+safe(p.client.slice(0,6))+' · '+(p.state==='offline'?'Offline':p.state==='synced'?'Synced':'Sync pending')+'</p>').join('')||'<p class="dim">No paired clients yet. Browser protection requires the extension.</p>');
  $('load').disabled=false;
  $('load').textContent=v.demo?'Clear demo':'Load demo';
  $('probe').disabled=!v.dns;
@@ -240,7 +240,7 @@ async function refresh(){
  renderCases();
  renderLearning(v.learning);
  write('groupCount',v.campaigns.length+(v.campaigns.length===1?' group':' groups'));
- draw('campaigns',v.campaigns.map(g=>'<div class="row"><div class="line"><b>'+safe(g.brand)+'</b><small class="mono">#'+safe(g.group)+'</small></div><div class="links">'+g.domains.map(d=>'<p class="host">'+safe(d)+' · <a href="/protection?host='+encodeURIComponent(d)+'">Review</a></p>').join('')+'</div><p class="dim">'+safe(g.ip)+' · '+safe(g.registrar)+' · '+safe(g.day)+'</p></div>').join('')||empty('No matching groups in the latest saved scans.'));
+ draw('campaigns',v.campaigns.map(g=>'<div class="row"><div class="line"><b>'+safe(g.brand)+'</b><small class="mono">#'+safe(g.group)+'</small></div><div class="links">'+g.domains.map(d=>'<p class="host">'+safe(d)+' · <a href="/protection?host='+encodeURIComponent(d)+'">Review</a></p>').join('')+'</div><p class="dim">'+safe(g.reason||((g.ip||'')+' · '+(g.registrar||'')+' · '+(g.day||'')))+'</p><p class="dim">Investigation lead, not proof - reviewer decides.</p></div>').join('')||empty('No matching groups in the latest saved scans or analysed messages.'));
  draw('activity',v.events.map(e=>'<div class="row log"><small>'+new Date(e.stamp*1000).toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'})+'</small><div><b>'+safe(e.action)+'</b><p class="host">'+safe(e.host)+'</p><small>'+safe(e.detail)+'</small></div></div>').join('')||empty('New reports and decisions will appear here.'));
  }catch(e){if(start!==epoch)return;pill('live','Disconnected',false);$('load').disabled=true;}
 }

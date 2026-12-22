@@ -17,7 +17,7 @@ from http.server import ThreadingHTTPServer
 DATA=tempfile.TemporaryDirectory()
 os.environ['PHISHTRACE_STATE']=DATA.name
 import webapp as app
-from protection import Store, DEMO, DEMO_HOSTS, hostname, campaign_groups
+from protection import Store, DEMO, DEMO_HOSTS, hostname, campaign_groups, message_fingerprint
 from gateway import Hub
 import resolver as dns
 
@@ -155,6 +155,53 @@ class Cases(unittest.TestCase):
         b=dict(both,candidate_domain='two.test')
         for override in (dict(registrar=''),dict(created=''),dict(brand='new.test'),dict(ip=''),dict(brand_owned='yes')):
             self.assertEqual(campaign_groups([a,dict(b,**override)]),[])
+
+    def test_message_lure_campaign_grouping(self):
+        s=self.store
+        lure='URGENT: your bank account will be blocked. Verify KYC immediately and confirm password at {} amount 5000'
+        self.assertIsNotNone(s.observe_message(lure.format('https://one-verify.test/login'),['one-verify.test'],70))
+        self.assertEqual(s.view()['campaigns'],[])
+        s.observe_message(lure.format('https://two-secure.test/update'),['two-secure.test'],65)
+        groups=[g for g in s.view()['campaigns'] if g['kind']=='message']
+        self.assertEqual(len(groups),1)
+        self.assertEqual(groups[0]['domains'],['one-verify.test','two-secure.test'])
+        self.assertIn('urgent',groups[0]['lure_words'])
+        # Fingerprint is stable across domain/amount and stores no body.
+        self.assertEqual(message_fingerprint(lure.format('https://x.test'))[0],
+                         message_fingerprint(lure.format('https://y.test'))[0])
+        with s.db() as db:
+            stored=' '.join(str(tuple(r)) for r in db.execute('SELECT * FROM message_evidence'))
+        self.assertNotIn('amount',stored)
+
+    def test_genuine_and_different_lures_not_grouped(self):
+        s=self.store
+        genuine='Your account statement is ready in the official app. Never share your OTP.'
+        self.assertIsNone(s.observe_message(genuine,['icicibank.com'],0))
+        s.observe_message('URGENT bank account blocked verify KYC password confirm immediately',
+                          ['a-verify.test'],70)
+        s.observe_message('Congratulations winner claim your prize refund expire limited offer',
+                          ['b-prize.test'],70)
+        self.assertEqual([g for g in s.view()['campaigns'] if g['kind']=='message'],[])
+
+    def test_dns_lab_interface_and_client_scope(self):
+        self.assertEqual(str(dns.validate_interface('192.168.56.1/24').network),'192.168.56.0/24')
+        self.assertTrue(dns.client_allowed('192.168.56.101',dns.validate_interface('192.168.56.1/24').network))
+        self.assertFalse(dns.client_allowed('192.168.1.5',dns.validate_interface('192.168.56.1/24').network))
+        self.assertFalse(dns.client_allowed('not-an-ip',dns.validate_interface('127.0.0.1/32').network))
+        for bad in ('8.8.8.8/32','192.168.56.1/16','0.0.0.0/0'):
+            with self.assertRaises(ValueError): dns.validate_interface(bad)
+
+    def test_collective_client_states(self):
+        s=self.store
+        s.sync('a'*16,-1,'Browser'); s.sync('b'*16,-1,'Browser')
+        case=s.report(DEMO); s.decide(DEMO,'confirm',case)
+        s.sync('a'*16,1,'Browser')  # a acknowledges revision 1, b is stale
+        states={c['client'][0]:c['state'] for c in s.view()['clients']}
+        self.assertEqual(states,{'a':'synced','b':'pending'})
+        s.decide(DEMO,'revoke',case)
+        s.sync('a'*16,2,'Browser'); s.sync('b'*16,2,'Browser')
+        self.assertTrue(all(c['state']=='synced' for c in s.view()['clients']))
+        self.assertEqual(s.feed(),{'revision':2,'hosts':[]})
 
     def test_dns_udp_tcp_a_aaaa_and_revoke(self):
         s=self.store

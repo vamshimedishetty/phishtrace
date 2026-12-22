@@ -65,7 +65,7 @@ CLI scan: `python3 phishtrace.py icicibank.com`
 
 ## Files
 
-- `protection.py` — incident review, campaign matching and versioned blocklist
+- `protection.py` — incident review, campaign matching (infrastructure + privacy-safe message lure fingerprints) and versioned blocklist
 - `learning.py` — local retraining, validation and model selection
 - `gateway.py` and `resolver.py` — paired-client API and DNS proxy
 - `extension/` — Firefox and Chromium extensions

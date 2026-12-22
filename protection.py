@@ -20,6 +20,13 @@ QUEUE_RISKS = ('HIGH', 'MEDIUM')
 RISK_ORDER = {risk: i for i, risk in enumerate((*QUEUE_RISKS, 'LOW', 'WATCH', 'SAFE - brand-owned'))}
 STATUS_ORDER = {'Review': 0, 'Contained': 1, 'Closed': 2}
 LABEL = re.compile(r'[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?')
+LURE_WORDS = ('urgent','immediately','blocked','suspended','verify','verification',
+              'kyc','otp','password','login','account','bank','refund','prize',
+              'winner','claim','expire','expires','limited','confirm','update',
+              'secure','alert','warning','action','required','deactivated')
+_MESSAGE_STOP = {'dear','customer','user','valued','the','a','an','your','you','to',
+                 'for','of','on','in','is','are','will','be','please','click',
+                 'link','visit','go','at','this','that','with','and','or','now'}
 
 
 def hostname(value):
@@ -65,6 +72,26 @@ def can_label(host):
                        for domain in ('example.org', 'example.net', 'example.com')))
 
 
+def message_fingerprint(text):
+    """Privacy-safe lure fingerprint: hash of normalised template words only.
+
+    URLs, e-mail addresses, numbers and greeting/stop words are removed, so the
+    same lure sent with a different domain or amount hashes identically. The
+    full message is never stored. Returns (fingerprint, lure_words) or None.
+    """
+    if not isinstance(text, str):
+        return None
+    cleaned = re.sub(r'https?://\S+|www\.\S+|\S+@\S+|\b[a-z0-9-]+(?:\.[a-z0-9-]+)+\b',
+                     ' ', text.lower())
+    cleaned = re.sub(r'\d+', ' ', cleaned)
+    tokens = [t for t in re.findall(r'[a-z]+', cleaned) if t not in _MESSAGE_STOP]
+    if len(tokens) < 4:
+        return None
+    lure = sorted({t for t in tokens if t in LURE_WORDS})
+    digest = hashlib.sha256(' '.join(tokens).encode()).hexdigest()
+    return digest, lure
+
+
 def campaign_groups(rows):
     """Do not join on shared hosting, a registrar or brand similarity alone."""
     by_ip = defaultdict(list)
@@ -90,7 +117,9 @@ def campaign_groups(rows):
             if len(domains) < 2:
                 continue
             groups.append(dict(brand=brand, domains=sorted(domains), ip=ip,
-                               registrar=reg, day=day,
+                               registrar=reg, day=day, kind='infrastructure',
+                               lure_words=[],
+                               reason='Shared brand, IP, registrar and registration date',
                                group=hashlib.sha256(json.dumps([brand,ip,reg,day]).encode()).hexdigest()[:8]))
     return groups
 
@@ -118,6 +147,9 @@ class Store:
                   host TEXT PRIMARY KEY, amount INTEGER, stamp INTEGER);
                 CREATE TABLE IF NOT EXISTS alerts(
                   host TEXT PRIMARY KEY, stamp INTEGER, reason TEXT);
+                CREATE TABLE IF NOT EXISTS message_evidence(
+                  host TEXT, fingerprint TEXT, lure TEXT, stamp INTEGER, points INTEGER,
+                  PRIMARY KEY(host,fingerprint));
                 CREATE TABLE IF NOT EXISTS ml_labels(
                   host TEXT PRIMARY KEY, label INTEGER NOT NULL CHECK(label IN (0,1)),
                   compared INTEGER DEFAULT 0, applied INTEGER DEFAULT 0);
@@ -352,6 +384,7 @@ class Store:
         with self.db(True) as db:
             if remove:
                 changed=db.execute("SELECT 1 FROM cases WHERE demo=1 AND status='Contained'").fetchone()
+                db.execute('DELETE FROM message_evidence WHERE host IN (SELECT host FROM cases WHERE demo=1)')
                 for name in ('hits','alerts','events','initial_evidence'):
                     db.execute('DELETE FROM '+name+' WHERE host IN (SELECT host FROM cases WHERE demo=1)')
                 db.execute("DELETE FROM cases WHERE demo=1")
@@ -366,6 +399,46 @@ class Store:
                                  brand_owned='no',dns_status='ALIVE',final_risk='HIGH' if i==0 else 'MEDIUM',
                                  trick='Synthetic banking message',abuse_email='',distance=''))
             self._observe(db,DEMO_BRAND,rows,True)
+
+    def observe_message(self, text, hosts, points):
+        """Record only a lure fingerprint for suspicious messages (points>=30).
+
+        Genuine/low-scoring messages are not recorded, so they cannot form a
+        campaign group. No message body, sender or path is stored.
+        """
+        if not isinstance(points, (int, float)) or points < 30:
+            return None
+        found = message_fingerprint(text)
+        if not found:
+            return None
+        fingerprint, lure = found
+        recorded = []
+        with self.db(True) as db:
+            for value in hosts or []:
+                try:
+                    host = hostname(value)
+                except (ValueError, UnicodeError):
+                    continue
+                db.execute("INSERT OR REPLACE INTO message_evidence VALUES(?,?,?,?,?)",
+                           (host, fingerprint, ','.join(lure), int(time.time()), int(points)))
+                recorded.append(host)
+        return fingerprint if recorded else None
+
+    def _message_campaigns(self, db):
+        groups = []
+        rows = db.execute("""SELECT fingerprint, lure,
+            group_concat(DISTINCT host) AS hosts FROM message_evidence
+            GROUP BY fingerprint HAVING count(DISTINCT host) >= 2
+            ORDER BY fingerprint""")
+        for row in rows:
+            lure = [w for w in (row['lure'] or '').split(',') if w]
+            groups.append(dict(
+                brand='Message lure', domains=sorted(row['hosts'].split(',')),
+                ip='', registrar='', day='', kind='message', lure_words=lure,
+                reason='Similar lure message template'
+                       + (': ' + ', '.join(lure) if lure else ''),
+                group=row['fingerprint'][:8]))
+        return groups
 
     def detail(self,host):
         host=hostname(host)
@@ -396,10 +469,13 @@ class Store:
             last=db.execute("SELECT host,stamp FROM hits ORDER BY stamp DESC LIMIT 1").fetchone()
             return dict(self._feed(db),latest=evidence,cases=cases,
                 alerts=db.execute("SELECT count(*) FROM alerts").fetchone()[0],
-                campaigns=campaign_groups(runs),
+                campaigns=campaign_groups(runs)+self._message_campaigns(db),
                 demo=any(r['brand']==DEMO_BRAND for r in runs),
                 events=[dict(r) for r in db.execute("SELECT * FROM events ORDER BY id DESC LIMIT 80")],
-                clients=[dict(r) for r in db.execute("SELECT * FROM peers ORDER BY stamp DESC")],
+                clients=[dict(r, state=('offline' if int(time.time())-r['stamp']>150
+                                         else 'synced' if r['revision']==self._feed(db)['revision']
+                                         else 'pending'))
+                         for r in db.execute("SELECT * FROM peers ORDER BY stamp DESC")],
                 hits=db.execute("SELECT coalesce(sum(amount),0) FROM hits").fetchone()[0],
                 last_refusal=dict(last) if last else None,
                 now=int(time.time()))
