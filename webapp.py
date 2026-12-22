@@ -373,7 +373,6 @@ def layout(title, body, polished=False):
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>PhishTrace - {esc(title)}</title>
 <style>{CSS}
-nav .protectnav {{color:#006047;background:#e1f5ed;font-weight:700;border:1px solid #bde5d3}}
 .rule-Contained{{color:#a1242d;font-weight:700}}
 nav,header,main,footer{{max-width:1320px}}
 nav a{{padding:6px 11px}} .hero{{box-shadow:none}} .cards .card{{min-width:120px}}
@@ -383,7 +382,7 @@ header{{padding:10px 14px 0}} nav{{gap:3px;padding:8px 10px}} nav a{{font-size:1
 </style></head><body>
 <div class="topbar">
 <header><h1>~/phish<span class="accent">trace</span></h1><span>Automated Footprinting &amp; ML-Based Detection of Look-Alike Phishing Domains</span></header>
-<nav><a href="/">Home</a><a href="/run">Run a scan</a><a href="/message">Email &amp; SMS</a><a href="/watchlist">Watchlist</a><a class="protectnav" href="/protection">Protection</a></nav>
+<nav><a href="/">Home</a><a href="/run">Run a scan</a><a href="/message">Email &amp; SMS</a><a href="/watchlist">Watchlist</a><a href="/protection">Protection</a></nav>
 </div>
 <main{' class="polished"' if polished else ''}>{body}</main>
 <footer>Checks use DNS, WHOIS and URL text. PhishTrace does not visit candidate sites.
