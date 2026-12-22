@@ -2,7 +2,7 @@
 
 Automated Footprinting & ML-Based Detection of Look-Alike Phishing Domains.
 
-PhishTrace watches the names *around* a brand's real domain and works through five stages:
+PhishTrace watches the names *around* a brand's real domain and works through five stages.
 
 1. **Find** — generate one-letter look-alike variants (missing/doubled/swapped letters, look-alike swaps, alternate TLDs)
 2. **Verify** — passive DNS + WHOIS checks, brand-ownership rule, ML pattern score for every candidate
@@ -10,15 +10,31 @@ PhishTrace watches the names *around* a brand's real domain and works through fi
 4. **Act** — registrar takedown evidence pack + abuse draft, blocklist export (hosts/Pi-hole format)
 5. **Watch** — saved scans, NEW-domain badges on rescan, watchlist page
 
-Plus: **Check a link** (ML score for one pasted URL), **Email & SMS Analysis** (paste a suspicious message, get a verdict with reasons), and a JSON **API** (`GET /api/check?domain=...`).
+Also available are **Check a link** (ML score for one pasted URL), **Email & SMS Analysis** (paste a suspicious message, get a verdict with reasons), and a JSON **API** (`GET /api/check?domain=...`).
 
-Passive only: public DNS/WHOIS records and URL-text analysis. No suspect website is ever visited. ML output is a pattern-based probability, not proof of phishing — a human reviews before any complaint is filed.
+The scanner checks DNS, WHOIS and URL patterns without visiting candidate sites. ML scores indicate which cases deserve attention. A reviewer confirms an exact hostname before distribution.
+
+## Protection
+
+Open [Protection](http://127.0.0.1:8090/protection) for incident review, possible campaigns, paired browser rules and the lab DNS filter. Read the [quick demo and pairing guide](PROTECTION.md). Press **Load demo** to try it without a live scan. The dashboard and client feed listen on loopback only. Your system DNS settings stay unchanged.
+
+### Existing Kali checkout
+
+Stop the old process with Ctrl+C. After pulling the update, run the usual commands.
+
+```bash
+cd ~/phishtrace
+source venv/bin/activate
+python3 webapp.py
+```
+
+Keep your existing locally trained model and saved scans in the project directory. Only load model files you trained or trust.
 
 ## ML model
 
 26 URL-text features, trained on the PhishStorm dataset (10,000 rows). Benchmark of 12 models on the same split (`benchmark_models.py`): HistGradientBoosting 92.05% accuracy / F1 0.9216, LightGBM 92.00%, XGBoost 91.55%, Random Forest 91.05%, Logistic Regression 84.85%. See `benchmark_results.csv`.
 
-## Run
+## Run in a fresh checkout
 
 ```bash
 python3 -m venv venv
@@ -32,6 +48,10 @@ python3 webapp.py                 # open http://localhost:8090
 CLI scan: `python3 phishtrace.py icicibank.com`
 
 ## Files
+
+- `protection.py` — incident review, campaign matching and versioned blocklist
+- `gateway.py` and `resolver.py` — paired-client API and DNS proxy
+- `extension/` — Firefox and Chromium extensions
 
 - `webapp.py` — local web app (Python stdlib server, port 8090)
 - `phishtrace.py` — scan engine (variants, DNS/WHOIS, ML scoring, risk rules, report)

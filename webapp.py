@@ -1,18 +1,18 @@
-# PhishTrace v7 - local web app (runs on your own machine,
+# PhishTrace v8 - local web app (runs on your own machine,
 # opened in the browser at http://localhost:8090).
 #
 # Pages: Home dashboard - Run a scan - Check a link - Email & SMS
-# Analysis - Watchlist -
+# Analysis - Watchlist - Protection -
 # Results - Report & takedown pack.
 # API: GET /api/check?domain=example.com  (JSON verdict)
 #
-# Uses only Python's built-in web server - nothing extra to install.
+# The dashboard uses Python's built-in web server and the existing ML dependencies.
 # The scan engine is phishtrace.py, imported from this same folder.
 # Passive only: public DNS + WHOIS + URL-text ML scoring.
-# It NEVER visits a suspect website. ML output is a probability,
+# It NEVER visits a suspect website. ML output is a score,
 # not proof - a human reviews before any complaint is filed.
 #
-# Start (inside the project venv, same folder as phishtrace.py):
+# Start from this project folder:
 #   python3 webapp.py
 # Then open Firefox at http://localhost:8090  - stop with Ctrl+C.
 
@@ -29,14 +29,79 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse, parse_qs, quote
 
 import phishtrace as pt
+from pathlib import Path
+from protection import Store, hostname
+from gateway import Hub, body_json
+import shutil
+import ipaddress
+import secrets
+import argparse
+import webbrowser
 
-import warnings
-warnings.filterwarnings("ignore", message="X does not have valid feature names.*")
 
 PORT = 8090
 BASE = os.path.dirname(os.path.abspath(__file__))
 MODEL = {"model": None, "features": None, "error": None}
 RUNS = {}
+STORE = Store(os.environ.get("PHISHTRACE_STATE", os.path.join(BASE,"state")))
+HUB = Hub(STORE)
+CSRF = secrets.token_urlsafe(32)
+SCAN_LOCK = threading.Lock()
+
+
+def saved_brand(key):
+    path = Path(BASE) / ("brand_" + key + ".txt")
+    if path.is_file():
+        try:
+            return hostname(path.read_text(encoding="utf8").strip())
+        except ValueError:
+            pass
+    return key + ".com"
+
+
+def import_saved(folder):
+    """Copy only local v7 results into empty slots. Never run code from the old folder."""
+    src = Path(folder).expanduser().resolve()
+    if not src.is_dir():
+        raise ValueError("Could not find the saved scan folder.")
+    for item in src.glob("results_final_*.csv"):
+        key = item.stem[len("results_final_"):]
+        if not re.fullmatch("[a-z0-9-]{1,63}",key) or item.is_symlink():
+            continue
+        dest=Path(BASE)/item.name
+        if not dest.exists():
+            with item.open(encoding="utf-8-sig",newline="") as f:
+                dr=csv.DictReader(f)
+                if not {"candidate_domain","dns_status","final_risk"}<=set(dr.fieldnames or []):
+                    continue
+                rows=list(dr)
+                if any(row.get("final_risk") not in RISK_KEYS for row in rows):
+                    continue
+                try:
+                    for row in rows:
+                        hostname(row["candidate_domain"])
+                except ValueError:
+                    print("Skipped malformed scan",item.name)
+                    continue
+            shutil.copyfile(item,dest)
+            for name in (f"new_{key}.txt",f"report_{key}.txt",f"brand_{key}.txt"):
+                fr=src/name
+                if fr.is_file() and not fr.is_symlink() and not (Path(BASE)/name).exists():
+                    shutil.copyfile(fr,Path(BASE)/name)
+            print("Imported",item.name)
+
+
+def policy_badge(host):
+    state=STORE.decision(host)
+    label={"Contained":"Blocked by confirmed rule","Review":"Pending review",
+           "Closed":"Case closed","Unlisted":"Request review"}[state]
+    try:
+        host=hostname(host)
+    except ValueError:
+        return ""
+    return (f'<a class="rule-{state}" href="/protection?host={quote(host)}">'
+            f'{label}</a>')
+
 
 RISK_ORDER = {"HIGH": 0, "MEDIUM": 1, "LOW": 2, "SAFE - brand-owned": 3, "WATCH": 4}
 RISK_COLOR = {"HIGH": "#dc2626", "MEDIUM": "#ea580c", "LOW": "#9ca3af",
@@ -307,20 +372,28 @@ def layout(title, body, polished=False):
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>PhishTrace - {esc(title)}</title>
-<style>{CSS}</style></head><body>
+<style>{CSS}
+nav .protectnav {{color:#006047;background:#e1f5ed;font-weight:700;border:1px solid #bde5d3}}
+.rule-Contained{{color:#a1242d;font-weight:700}}
+nav,header,main,footer{{max-width:1320px}}
+nav a{{padding:6px 11px}} .hero{{box-shadow:none}} .cards .card{{min-width:120px}}
+@media(max-width:720px){{header>span{{display:none}} .topbar{{position:static}}
+header{{padding:10px 14px 0}} nav{{gap:3px;padding:8px 10px}} nav a{{font-size:12px;padding:6px 7px}}
+.hero{{padding:18px}} .hero h2{{font-size:20px}} main .grid2{{grid-template-columns:minmax(0,1fr)}}}}
+</style></head><body>
 <div class="topbar">
 <header><h1>~/phish<span class="accent">trace</span></h1><span>Automated Footprinting &amp; ML-Based Detection of Look-Alike Phishing Domains</span></header>
-<nav><a href="/">Home</a><a href="/run">Run a scan</a><a href="/check">Check a link</a><a href="/message">Email &amp; SMS</a><a href="/watchlist">Watchlist</a></nav>
+<nav><a href="/">Home</a><a href="/run">Run a scan</a><a href="/check">Check a link</a><a href="/message">Email &amp; SMS</a><a href="/watchlist">Watchlist</a><a class="protectnav" href="/protection">Protection</a></nav>
 </div>
 <main{' class="polished"' if polished else ''}>{body}</main>
-<footer>Passive only: public DNS + WHOIS + URL-text ML scoring. Suspect sites are never visited.
-ML output is a probability, not proof - a human reviews before any complaint is filed.</footer>
+<footer>Checks use DNS, WHOIS and URL text. PhishTrace does not visit candidate sites.
+A reviewer confirms each block. PhishTrace never sends a complaint automatically.</footer>
 </body></html>"""
 
 def known_brands():
     out = []
     for f in sorted(os.listdir(BASE)):
-        if f.startswith("results_final_") and f.endswith(".csv"):
+        if re.fullmatch(r"results_final_[a-z0-9-]{1,63}\.csv",f):
             out.append(f[len("results_final_"):-len(".csv")])
     return out
 
@@ -384,7 +457,15 @@ def trick_chart(rows, total=None):
     return bar_chart("Imitation trick types", items or [("none", 0, "#059669")],
                      total=total)
 
+MODEL_LOCK = threading.Lock()
+
+
 def get_model():
+    with MODEL_LOCK:
+        return _load_once()
+
+
+def _load_once():
     if MODEL["model"] is None and MODEL["error"] is None:
         try:
             m, f = pt.load_model()
@@ -426,36 +507,38 @@ def page_home():
             newn = len(load_new_names(b))
             badge = f'<span class="newbadge">{newn} NEW</span>' if newn else ""
             rows_html += (
-                f'<div class="scanrow"><span class="name">{esc(b)}.com</span>{badge}'
+                f'<div class="scanrow"><span class="name">{esc(saved_brand(b))}</span>{badge}'
                 f'<span class="note">{len(brows)} candidates | HIGH {bc["HIGH"]} | '
                 f'MEDIUM {bc["MEDIUM"]} | WATCH {bc["WATCH"]}</span>'
                 f'<a href="/results?brand={esc(b)}">results</a>'
                 f'<a href="/report?brand={esc(b)}">report</a>'
                 f'<a href="/download?brand={esc(b)}&amp;kind=pdf">PDF</a>'
-                f'<a href="/run?brand={esc(b)}.com">rescan</a></div>')
+                f'<a href="/run?brand={esc(saved_brand(b))}">rescan</a></div>')
         listing = f"<h2>Saved scans</h2>{rows_html}"
         charts = (f'<div class="grid2">{risk_chart(all_rows)}'
                   f'{trick_chart(all_rows)}</div>') if all_rows else ""
     else:
         listing = "<p class='note'>No scans saved yet - run your first scan.</p>"
         charts = ""
+    protection = STORE.view()
     body = f"""
 <div class="hero">
-<h2>Find look-alike phishing domains before victims do</h2>
-<p>PhishTrace generates the names <b>around</b> a brand's real domain, verifies
-which ones exist and who registered them, scores every name with an ML model,
-and turns the findings into action: takedown drafts, a deployable blocklist,
-and watchlist monitoring. It also checks suspicious links and Email/SMS
-messages - all passively, without visiting any suspect site.</p>
+<h2>Find and stop look-alike phishing domains</h2>
+<p>Check a brand, inspect a message or review a suspicious domain.
+Confirmed rules go to the local DNS filter and paired browsers.</p>
 <div class="flow"><span>01 Find</span><span>02 Verify</span><span>03 Report</span><span>04 Act</span><span>05 Watch</span></div>
 </div>
+<div class="scanrow"><b>Protection</b><span>{protection['alerts']} awaiting review</span>
+<span>{len(protection['hosts'])} blocked hosts</span>
+<span>{len(protection['campaigns'])} possible campaigns</span>
+<a class="btn" style="margin-left:auto" href="/protection">Open Protection →</a></div>
 <div class="cards">{cards}</div>
 {charts}
 <div class="stages">
-<div class="stage"><b><span class="num">01</span> Find</b>Generates every one-letter imitation of the brand name</div>
+<div class="stage"><b><span class="num">01</span> Find</b>Generates common one-letter imitations of a brand name</div>
 <div class="stage"><b><span class="num">02</span> Verify</b>DNS existence, WHOIS age/owner, and an ML pattern score for <b>every</b> candidate, alive or not</div>
 <div class="stage"><b><span class="num">03</span> Report</b>Presentable PDF report, CSV, and a written evidence report</div>
-<div class="stage"><b><span class="num">04</span> Act</b>Registrar takedown drafts for HIGH/MEDIUM names and a hosts-format blocklist</div>
+<div class="stage"><b><span class="num">04</span> Act</b>Review cases and distribute confirmed rules to paired clients</div>
 <div class="stage"><b><span class="num">05</span> Watch</b>Watchlist with NEW badges when fresh look-alikes appear between runs</div>
 </div>
 {listing}
@@ -464,19 +547,21 @@ messages - all passively, without visiting any suspect site.</p>
 &nbsp;<a class="btn ghost" href="/message">Email &amp; SMS analysis</a></p>"""
     return layout("Home", body)
 
-def page_run(msg=""):
+def page_run(msg="", suggested=""):
     body = f"""
 <div class="panel form-panel">
 <h2>Run a scan</h2>
 <p>Type a brand domain. A full scan takes a few minutes - WHOIS lookups are
 slow, and the tool pauses politely between them. Every candidate gets an ML
 score and a lure-word flag, whether it resolves or not.</p>
-<form method="get" action="/run">
-<input type="text" name="brand" placeholder="e.g. icicibank.com" required>
+<form method="post" action="/run">
+<input type="text" name="brand" value="{esc(suggested)}" placeholder="e.g. icicibank.com" required>
 <button type="submit">Start scan</button>
 </form>
 <p class='note'>{esc(msg)}</p>
 </div>"""
+    if not shutil.which("whois"):
+        body += '<p class="note">The whois command is missing. Registration details will be unavailable. On Kali install the whois package to enable those fields.</p>'
     return layout("Run a scan", body, polished=True)
 
 PROGRESS_JS = """
@@ -552,33 +637,36 @@ def verdict_for_prob(prob):
 def page_check(url=""):
     result = ""
     if url:
+        url = url if "://" in url else "https://" + url
         model, features_order, err = get_model()
         if model is None:
             result = (f"<div class='scorecard'><p>ML model could not be loaded: {esc(err)}</p>"
-                      "<p class='note'>Start the app from ~/phishtrace with the venv active.</p></div>")
+                      "<p class='note'>Activate the project environment and check phishtrace_model.pkl in the project folder.</p></div>")
         else:
             prob = pt.ml_score(model, features_order, url, "")
             pct = round(prob * 100)
             verdict, cls = verdict_for_prob(prob)
             host, words, obs = link_observations(url)
+            if STORE.blocked(host):
+                verdict,cls = "Blocked by confirmed rule", "chip-high"
             items = "".join(f"<li>{esc(o)}</li>" for o in obs)
             result = f"""
 <div class="scorecard">
 <div class="big">{pct}%</div>
 <p><span class="chip {cls}">{esc(verdict)}</span></p>
 <div class="bar"><div class="bar-fill" style="width:{pct}%"></div></div>
-<p class='note'>ML phishing <b>probability</b> for this address pattern - not proof.
+<p class='note'>URL pattern score from your local model. The score alone cannot confirm phishing.
 The model reads the address text only; it never visits the site. A one-letter
 typo of a real brand can score low here; that family is caught by the brand
 scan (edit distance + WHOIS), not by ML.</p>
-<ul>{items}</ul>
+<ul>{items}</ul><p>{esc(host)} · {policy_badge(host)}</p>
 </div>"""
     body = f"""
 <div class="panel form-panel">
 <h2>Check a link</h2>
 <p>Paste a suspicious link. The ML model scores its address pattern instantly -
 nothing is visited or downloaded.</p>
-<form method="get" action="/check">
+<form method="post" action="/check">
 <input type="text" name="url" placeholder="e.g. http://secure-login-verify.example/signin" value="{esc(url)}" required style="width:520px">
 <button type="submit">Check</button>
 </form>
@@ -589,7 +677,7 @@ nothing is visited or downloaded.</p>
 # ----------------------------------------------------------------------
 # Email & SMS analysis
 SAMPLE_PHISH = ("URGENT: Your ICICI Bank account will be blocked today. "
-                "Verify KYC immediately at http://icici-verify-kyc.xyz/login "
+                "Verify KYC immediately at http://icici-verify-kyc.test/login "
                 "and confirm your OTP to avoid suspension.")
 SAMPLE_GENUINE = ("Dear customer, your account statement for this month is "
                   "ready. Please sign in through the official mobile app or "
@@ -598,7 +686,7 @@ SAMPLE_EMAIL_PHISH = ("Subject: Action required - unusual sign-in detected\n\n"
                       "Dear customer, we detected an unusual sign-in to your "
                       "ICICI Bank account. Your account will be suspended "
                       "within 24 hours. Verify your identity immediately at "
-                      "http://icicibank-secure-verify.xyz/login and confirm "
+                      "http://icicibank-secure-verify.test/login and confirm "
                       "your OTP to restore access.\n\nICICI Bank Security Team")
 SAMPLE_EMAIL_GENUINE = ("Subject: Your monthly account statement is ready\n\n"
                         "Dear customer, your account statement for this month "
@@ -677,11 +765,11 @@ def analyse_message(text, sender=""):
                           "lure_words": words, "observations": obs})
         if prob is not None and prob >= 0.70:
             points += 40
-            reasons.append(f"Link {host} has a high ML phishing probability "
+            reasons.append(f"Link {host} has a high ML score "
                            f"({round(prob * 100)}%).")
         elif prob is not None and prob >= 0.40:
             points += 20
-            reasons.append(f"Link {host} has a suspicious ML probability "
+            reasons.append(f"Link {host} has a suspicious ML score "
                            f"({round(prob * 100)}%).")
         if words:
             points += 10
@@ -757,13 +845,17 @@ def analyse_message(text, sender=""):
                        + ", ".join(official_links) + ").")
     if not urls:
         reasons.append("No links found in the message.")
+    for link in link_rows:
+        if STORE.blocked(link['host']):
+            points=max(points,60)
+            reasons.append("Confirmed block for " + link['host'] + ". Avoid opening this link.")
     points = max(points, 0)
     if points >= 60:
-        verdict, cls = "PHISHING", "phishing"
+        verdict, cls = "HIGH RISK", "phishing"
     elif points >= 30:
         verdict, cls = "SUSPICIOUS", "suspicious"
     else:
-        verdict, cls = "SAFE", "safe"
+        verdict, cls = "NO STRONG SIGNALS", "safe"
     return {"verdict": verdict, "class": cls, "points": points,
             "reasons": reasons, "links": link_rows, "urgency": urgency,
             "model_error": err if model is None else None}
@@ -773,21 +865,21 @@ def page_message(text="", sender="", analyse=True):
     if text and analyse:
         a = analyse_message(text, sender)
         reasons = "".join(f"<li>{esc(r)}</li>" for r in a["reasons"]) or \
-            "<li>No strong phishing indicators found.</li>"
+            "<li>No strong phishing indicators found by these checks.</li>"
         link_trs = ""
         for r in a["links"]:
             pct = ml_percent(r["prob"])
             pct_txt = f"{pct}%" if pct is not None else "model unavailable"
             lure = (f'<span class="chip chip-lure">{esc(", ".join(r["lure_words"]))}</span>'
                     if r["lure_words"] else "-")
-            link_trs += (f"<tr><td>{esc(r['url'])}</td><td>{esc(r['host'])}</td>"
+            link_trs += (f"<tr><td>{esc(r['url'])}</td><td>{esc(r['host'])}<br>{policy_badge(r['host'])}</td>"
                          f"<td class='num'>{esc(pct_txt)}</td><td>{lure}</td></tr>")
         links_html = ""
         if a["links"]:
             links_html = f"""
 <h3>Links found ({len(a['links'])})</h3>
 <div class="tablewrap"><table class="compact">
-<thead><tr><th>URL</th><th>Host</th><th class="num">ML probability</th><th>Lure words</th></tr></thead>
+<thead><tr><th>URL</th><th>Host</th><th class="num">ML score</th><th>Lure words</th></tr></thead>
 <tbody>{link_trs}</tbody></table></div>"""
         result = f"""
 <div class="verdict {a['class']}">
@@ -807,6 +899,7 @@ official channels before acting.</p>
 <p>Paste a suspicious email or SMS. PhishTrace extracts the links, scores each
 link's address pattern with the ML model, flags lure and urgency words, checks
 for sender mismatch, and gives a plain-language verdict. Nothing is visited.</p>
+<p class="note">Message rules cover English. A low score cannot verify the sender or rule out scams in other languages.</p>
 <div class="sample-row">
 <a class="btn ghost" href="/message?sample=phish">Load sample phishing SMS</a>
 <a class="btn ghost" href="/message?sample=genuine">Load sample genuine SMS</a>
@@ -814,7 +907,7 @@ for sender mismatch, and gives a plain-language verdict. Nothing is visited.</p>
 <a class="btn ghost" href="/message?sample=email-genuine">Load sample genuine email</a>
 </div>
 <form method="post" action="/message">
-<p><input type="text" name="sender" placeholder="Sender (optional) e.g. ICICI Bank &lt;alerts@icici-verify.xyz&gt;" value="{esc(sender)}" style="width:640px"></p>
+<p><input type="text" name="sender" placeholder="Sender (optional) e.g. ICICI Bank &lt;alerts@icici-verify.test&gt;" value="{esc(sender)}" style="width:640px"></p>
 <p><textarea name="text" placeholder="Paste the full email or SMS text here..." required>{esc(text)}</textarea></p>
 <button type="submit">Analyse message</button>
 </form>
@@ -899,9 +992,9 @@ def page_results(brand):
             ml_cell = (f"{pct}%<div class='mlbar'><div style='width:{pct}%'></div></div>")
         lure = (f'<span class="chip chip-lure">{esc(r["lure_words"])}</span>'
                 if r.get("lure_words") else "-")
-        action = ""
+        action = policy_badge(r["candidate_domain"])
         if r["final_risk"] in ("HIGH", "MEDIUM"):
-            action = (f'<a href="/takedown?brand={esc(name)}&amp;domain='
+            action += (f'<br><a href="/takedown?brand={esc(name)}&amp;domain='
                       f'{quote(r["candidate_domain"])}">takedown draft</a>')
         trs += (f"<tr data-risk=\"{esc(r['final_risk'])}\" "
                 f"data-alive=\"{'1' if r.get('dns_status') == 'ALIVE' else '0'}\" "
@@ -934,7 +1027,7 @@ def page_results(brand):
             for k in RISK_KEYS))
     body = f"""
 <h2>Results - {esc(brand)}</h2>
-<p class='note'>{len(rows)} candidates checked | {alive} alive | ML probability
+<p class='note'>{len(rows)} candidates checked | {alive} alive | ML score
 computed for every candidate (pattern score, not proof) | use the Filter bar below (cards filter too).</p>
 <div class="cards">{cards}</div>
 <div class="grid2">{risk_chart(rows, total=len(rows))}{trick_chart(rows, total=len(rows))}</div>
@@ -959,7 +1052,7 @@ computed for every candidate (pattern score, not proof) | use the Filter bar bel
 <div class="tablewrap">
 <table id="resultstable">
 <thead><tr><th>Candidate</th><th>Trick</th><th>DNS</th><th>Created</th><th class="num">Age (yrs)</th>
-<th>Registrar</th><th>Brand-owned</th><th class="num">ML prob.</th><th>Lure words</th>
+<th>Registrar</th><th>Brand-owned</th><th class="num">ML score</th><th>Lure words</th>
 <th>Final risk</th><th>Action</th></tr></thead>
 <tbody>
 {trs}
@@ -989,7 +1082,7 @@ def page_watchlist():
         badge = (f'<span class="newbadge">{len(new_names)} NEW</span>'
                  if new_names else "-")
         new_list = esc(", ".join(new_names)) if new_names else "-"
-        trs += (f"<tr><td><b>{esc(b)}.com</b></td><td class='num'>{len(rows)}</td>"
+        trs += (f"<tr><td><b>{esc(saved_brand(b))}</b></td><td class='num'>{len(rows)}</td>"
                 f"<td class='num'>{c['HIGH']}</td><td class='num'>{c['MEDIUM']}</td>"
                 f"<td class='num'>{c['LOW']}</td>"
                 f"<td class='num'>{c['SAFE - brand-owned']}</td>"
@@ -997,7 +1090,7 @@ def page_watchlist():
                 f"<td>{badge}<br><span class='note'>{new_list}</span></td>"
                 f"<td><a href='/results?brand={esc(b)}'>results</a> | "
                 f"<a href='/download?brand={esc(b)}&amp;kind=pdf'>PDF</a> | "
-                f"<a href='/run?brand={esc(b)}.com'>rescan</a></td></tr>")
+                f"<a href='/run?brand={esc(saved_brand(b))}'>rescan</a></td></tr>")
     body = f"""
 <h2>Watchlist</h2>
 <p>Every scanned brand is watched. Rescan a brand and any look-alike that is
@@ -1043,26 +1136,24 @@ Subject: Phishing / brand impersonation takedown request - {r.get('candidate_dom
 
 Dear Abuse Team,
 
-We request suspension of the domain below. It imitates the brand
-{brand} and presents a phishing risk to customers.
+Please review this reported look-alike of {brand} and verify any abuse independently.
 
-Abusive domain: {r.get('candidate_domain','')}
+Reported domain: {r.get('candidate_domain','')}
 Imitates: {brand} (edit distance {r.get('distance','')} - {r.get('trick','')})
 Final risk: {r.get('final_risk','')}
 DNS status: {r.get('dns_status','')}  Resolves to: {r.get('ip','') or 'not resolving'}
 Registered: {r.get('created','') or 'unknown'} (age {r.get('age_years','') or 'unknown'} years)
 Registrar: {r.get('registrar','') or 'unknown'}
 Brand-owned: {r.get('brand_owned','')}
-ML phishing probability (URL pattern): {pct_txt}
+ML score (URL pattern): {pct_txt}
 Lure words in name: {r.get('lure_words','') or 'none'}
 
 Evidence was collected passively from public DNS and WHOIS records and
 URL-text analysis. The suspect site was not visited.
 
-Requested action: investigate and suspend the domain for phishing /
-brand impersonation under your abuse policy.
+Requested action: investigate and apply your abuse policy if confirmed.
 
-Note: ML probability is a risk indicator, not proof. Please review the
+Note: ML score is a risk indicator, not proof. Please review the
 evidence above before acting.
 
 Regards,
@@ -1071,19 +1162,7 @@ Generated: {datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M UTC')}
 """
 
 def blocklist_text(brand, rows):
-    lines = [f"# PhishTrace blocklist - {brand}",
-             f"# Generated: {datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M UTC')}",
-             "# HIGH + MEDIUM look-alike domains. Hosts / Pi-hole format:",
-             "# paste into /etc/hosts or Pi-hole blocklist. Review before deploying.",
-             ""]
-    picked = [r for r in rows if r.get("final_risk") in ("HIGH", "MEDIUM")]
-    if not picked:
-        lines.append("# No HIGH or MEDIUM domains in the latest scan.")
-    for r in picked:
-        pct = ml_percent(r.get("ml_prob"))
-        lines.append(f"0.0.0.0 {r['candidate_domain']}  # {r['final_risk']} "
-                     f"ML {pct if pct is not None else '-'}% {r.get('trick','')}")
-    return "\n".join(lines) + "\n"
+    return STORE.hosts_text({r["candidate_domain"] for r in rows})
 
 # ----------------------------------------------------------------------
 # Presentable PDF report - minimal pure-Python PDF writer (stdlib only,
@@ -1236,9 +1315,9 @@ def make_pdf_report(brand, rows):
          f"candidate. {alive} candidates currently resolve. "
          f"{c['HIGH']} are HIGH risk and {c['MEDIUM']} are MEDIUM risk; "
          f"these need human review and, where confirmed, registrar takedown. "
-         f"{c['SAFE - brand-owned']} are brand-owned defensive registrations. "
+         f"{c['SAFE - brand-owned']} have possible brand ownership signals. "
          f"{c['WATCH']} do not resolve today and stay on the watchlist.")
-    para("ML probability is a pattern-based risk indicator, not proof of "
+    para("ML score is a pattern-based risk indicator, not proof of "
          "phishing. No suspect website was visited during this scan."
          + (" Rows marked \u2014 in ML% come from an older saved scan; "
             "rescan to fill ML scores for every candidate." if ML_MISSING else ""))
@@ -1301,8 +1380,8 @@ def make_pdf_report(brand, rows):
 
     actionable = [r for r in rows_sorted if r["final_risk"] in ("HIGH", "MEDIUM")]
     steps = [
-        "Review each HIGH/MEDIUM domain in the action table and file the "
-        "prepared takedown draft with the registrar abuse contact.",
+        "Assess the evidence on each HIGH/MEDIUM domain before sending a "
+        "draft to a registrar.",
         "Deploy the exported blocklist (hosts/Pi-hole format) so users on "
         "managed networks cannot reach confirmed phishing domains.",
         "Keep the brand on the watchlist and rescan regularly; NEW "
@@ -1341,7 +1420,7 @@ def make_pdf_report(brand, rows):
                 table_header(acols, alabels)
             registrar = r.get("registrar") or "unknown registrar"
             abuse = r.get("abuse_email") or "see registrar site"
-            action = ("File takedown now" if r["final_risk"] == "HIGH"
+            action = ("Prioritise review" if r["final_risk"] == "HIGH"
                       else "Review + takedown draft")
             top = y[0]
             table_row(acols, [
@@ -1360,21 +1439,19 @@ def make_pdf_report(brand, rows):
             y[0] -= 16
             ensure(16)
             text(X0, y[0], f"+{len(actionable) - len(shown)} more HIGH/MEDIUM "
-                           f"domains in the blocklist below and CSV export.",
+                           f"domains in the CSV export.",
                  9, True, EMERALD2)
             y[0] -= 14
     else:
         para("No HIGH or MEDIUM domains need takedown action from this scan.")
     y[0] -= 8
 
-    # Blocklist appendix: every actionable domain, deployable as-is.
+    confirmed = set(STORE.feed()["hosts"])
+    actionable = [r for r in rows_sorted if r["candidate_domain"] in confirmed]
     ensure(90)
-    heading("Blocklist (deployable)")
-    para("All HIGH and MEDIUM look-alike domains from this scan, in hosts / "
-         "Pi-hole format. Paste the hosts entries into /etc/hosts or a "
-         "Pi-hole blocklist so users on managed networks cannot reach "
-         "these domains. Review before deploying - ML risk is an "
-         "indicator, not proof.")
+    heading("Blocklist (confirmed hosts only)")
+    para("These are the confirmed hosts when this PDF was created. Use the current "
+         "blocklist export for IPv4 and IPv6 entries and replace it after changes.")
     if actionable:
         bcols = [170, 80, 261]
         blabels = ["Domain", "Risk", "Hosts entry"]
@@ -1397,7 +1474,7 @@ def make_pdf_report(brand, rows):
             ops.append(("box", px, top - 14, pw, 12, RISK_RGB[label]))
             text(px + 6, top - 10.5, label, 8, True, RISK_RGB[label])
     else:
-        para("No HIGH/MEDIUM domains to block from this scan.")
+        para("No confirmed hosts to block from this scan.")
     y[0] -= 16
     para("Method note: passive only - public DNS + WHOIS + URL-text ML "
          "scoring. Suspect sites were not visited. A human reviews evidence "
@@ -1478,17 +1555,18 @@ def run_scan(brand):
         model, features_order, err = get_model()
         if model is None:
             st["log"].append(f"ML model could not be loaded: {err}")
-            st["log"].append("Start the app from ~/phishtrace with the venv active.")
+            st["log"].append("Activate the project environment and check phishtrace_model.pkl in the project folder.")
             return
         variants = pt.generate_variants(name)
+        # Discard invalid labels, including variants beginning with a dash.
+        variants = {v:t for v,t in variants.items() if len(v)<=63 and len(v+'.'+suffix)<=253
+                    and not v.startswith('-') and not v.endswith('-')}
         candidates = [(f"{v}.{suffix}", trick, pt.edit_distance(name, v))
                       for v, trick in sorted(variants.items())]
         for alt in ["com", "in", "co", "net", "org"]:
             if alt != suffix:
                 candidates.append((f"{name}.{alt}", "same name, different ending", 0))
         st["total"] = len(candidates)
-        import socket as _s
-        _s.setdefaulttimeout(3)
         rows = []
         for candidate, trick, dist in candidates:
             st["log"].append(f"Checking {candidate} ...")
@@ -1537,21 +1615,25 @@ def run_scan(brand):
                 })
             st["done"] += 1
         out_csv = os.path.join(BASE, f"results_final_{name}.csv")
+        STORE.observe(brand, rows)
+        Path(BASE, "brand_"+name+".txt").write_text(brand, encoding="utf8")
         prev_alive = set()
-        if os.path.exists(out_csv):
+        had_previous = os.path.exists(out_csv)
+        if had_previous:
             with open(out_csv, newline="") as f:
                 for r in csv.DictReader(f):
                     if r.get("dns_status") == "ALIVE":
                         prev_alive.add(r["candidate_domain"])
         alive_now = {r["candidate_domain"] for r in rows if r["dns_status"] == "ALIVE"}
-        new_alive = sorted(alive_now - prev_alive) if prev_alive else []
+        new_alive = sorted(alive_now - prev_alive) if had_previous else []
         fieldnames = ["candidate_domain", "trick", "distance", "dns_status",
                       "ip", "created", "age_years", "registrar", "brand_owned",
                       "abuse_email", "ml_prob", "lure_words", "final_risk"]
-        with open(out_csv, "w", newline="") as f:
+        with open(out_csv + ".tmp", "w", newline="") as f:
             w = csv.DictWriter(f, fieldnames=fieldnames)
             w.writeheader()
             w.writerows(rows)
+        os.replace(out_csv + ".tmp", out_csv)
         with open(os.path.join(BASE, f"new_{name}.txt"), "w") as f:
             f.write("\n".join(new_alive))
         # Text report via engine (kept for compatibility). Engine rows
@@ -1581,19 +1663,62 @@ def api_check(domain):
         return 503, {"domain": host, "error": f"ML model unavailable: {err}"}
     prob = pt.ml_score(model, features_order, url, "")
     verdict, _ = verdict_for_prob(prob)
+    state = STORE.decision(host)
     return 200, {
+        "protection": state, "blocked": state=="Contained",
         "domain": host,
         "ml_probability": round(prob, 4),
         "ml_percent": round(prob * 100),
-        "verdict": verdict,
+        "verdict": "blocked by confirmed rule" if state=="Contained" else verdict,
         "lure_words": words,
         "observations": obs,
-        "note": "ML probability from URL text pattern only; the site was "
-                "not visited. Probability is not proof of phishing.",
+        "note": "The score uses URL text. The site was "
+                "not visited. Check the blocked field for the local policy.",
     }
 
 # ----------------------------------------------------------------------
 class Handler(BaseHTTPRequestHandler):
+    def end_headers(self):
+        self.send_header("Cache-Control","no-store")
+        self.send_header("X-Content-Type-Options","nosniff")
+        self.send_header("Referrer-Policy","no-referrer")
+        self.send_header("X-Frame-Options","DENY")
+        self.send_header("Content-Security-Policy","default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; form-action 'self'; base-uri 'none'; object-src 'none'")
+        super().end_headers()
+
+    def _local(self):
+        host=self.headers.get("Host","")
+        allowed={f'{n}:{self.server.server_port}' for n in ('127.0.0.1','localhost')}
+        origin=self.headers.get('Origin')
+        return (host in allowed and (not origin or origin=='http://'+host)
+                and self.headers.get("Sec-Fetch-Site") not in ("cross-site","same-site"))
+
+    def do_GET(self):
+        try:
+            if not self._local():
+                return self._send_json({"error":"Local access only."},403)
+            self._get()
+        except (ValueError, UnicodeError, RecursionError) as exc:
+            self._send_json({"error":str(exc)[:150]},400)
+
+    def do_POST(self):
+        try:
+            if not self._local():
+                return self._send_json({"error":"Local access only."},403)
+            self.connection.settimeout(10)
+            if self.path=="/api/protection":
+                token=self.headers.get('X-PhishTrace','')
+                if not token.isascii() or not secrets.compare_digest(token,CSRF):
+                    return self._send_json({"error":"Refresh this tab."},403)
+                return self._send_json(HUB.action(body_json(self)))
+            if not 0<=int(self.headers.get('Content-Length','0'))<=64000:
+                return self._send_json({"error":"Input too large."},413)
+            self._post()
+        except (TypeError,ValueError,OverflowError,RecursionError) as exc:
+            self._send_json({"error":str(exc)[:150]},400)
+        except OSError:
+            self._send_json({"error":"Local service unavailable. Check Protection."},503)
+
     def _send(self, body, status=200, ctype="text/html; charset=utf-8"):
         data = body.encode() if isinstance(body, str) else body
         self.send_response(status)
@@ -1624,11 +1749,11 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(data)
 
     def _download(self, name, kind):
-        safe = re.sub(r"[^a-z0-9]", "", (name or "").lower())
-        if not safe:
+        safe = re.sub(r"[^a-z0-9-]", "", (name or "").lower())
+        if not safe or len(safe)>63:
             self._send(layout("Not found", "<div class='panel empty-state'><h2>File not found</h2></div>", polished=True), status=404)
             return
-        brand = safe + ".com"
+        brand = saved_brand(safe)
         if kind == "pdf":
             rows = load_rows(safe)
             if not rows:
@@ -1666,27 +1791,37 @@ class Handler(BaseHTTPRequestHandler):
         threading.Thread(target=run_scan, args=(brand,), daemon=True).start()
         self._redirect(f"/progress?brand={brand}")
 
-    def do_GET(self):
+    def _get(self):
         u = urlparse(self.path)
         q = parse_qs(u.query)
         brand = (q.get("brand", [""])[0]).strip().lower()
-        if u.path == "/":
+        if brand and (not re.fullmatch("[a-z0-9.-]{1,253}",brand) or ".." in brand or len(brand.split(".")[0])>63):
+            raise ValueError("Enter a domain.")
+        if u.path == "/protection":
+            page=Path(BASE,'console.html').read_text(encoding='utf8').replace("{{TOKEN}}",CSRF)
+            self._send(layout("Protection",page))
+        elif u.path == "/api/protection":
+            self._send_json(HUB.view())
+        elif u.path == "/api/evidence":
+            host=hostname(q.get("host",[""])[0])
+            data=STORE.detail(host)
+            self._attachment(json.dumps(data,indent=2),"case-"+host+".json","application/json")
+        elif u.path == "/api/hosts":
+            self._attachment(STORE.hosts_text(),"phishtrace-hosts.txt","text/plain")
+        elif u.path == "/":
             self._send(page_home())
         elif u.path == "/run":
-            if brand and "." in brand:
-                self._start_scan(brand)
-            else:
-                self._send(page_run())
+            self._send(page_run(suggested=brand))
         elif u.path == "/check":
             self._send(page_check((q.get("url", [""])[0]).strip()))
         elif u.path == "/message":
             sample = (q.get("sample", [""])[0]).strip().lower()
             if sample == "phish":
-                self._send(page_message(SAMPLE_PHISH, "ICICI Bank <alerts@icici-verify.xyz>", analyse=False))
+                self._send(page_message(SAMPLE_PHISH, "ICICI Bank <alerts@icici-verify.test>", analyse=False))
             elif sample == "genuine":
                 self._send(page_message(SAMPLE_GENUINE, "ICICI Bank <alerts@icicibank.com>", analyse=False))
             elif sample == "email-phish":
-                self._send(page_message(SAMPLE_EMAIL_PHISH, "ICICI Bank Security <security@icicibank-secure-verify.xyz>", analyse=False))
+                self._send(page_message(SAMPLE_EMAIL_PHISH, "ICICI Bank Security <security@icicibank-secure-verify.test>", analyse=False))
             elif sample == "email-genuine":
                 self._send(page_message(SAMPLE_EMAIL_GENUINE, "ICICI Bank <alerts@icicibank.com>", analyse=False))
             else:
@@ -1698,7 +1833,7 @@ class Handler(BaseHTTPRequestHandler):
             status, payload = api_check(domain)
             self._send_json(payload, status=status)
         elif u.path == "/takedown":
-            name = re.sub(r"[^a-z0-9]", "", brand.split(".")[0].lower())
+            name = re.sub(r"[^a-z0-9-]", "", brand.split(".")[0].lower())
             domain = (q.get("domain", [""])[0]).strip().lower()
             rows = load_rows(name)
             row = next((r for r in rows
@@ -1707,7 +1842,7 @@ class Handler(BaseHTTPRequestHandler):
                 self._send(layout("Not found",
                                   "<div class='panel empty-state'><h2>Domain not in saved scan</h2></div>", polished=True), status=404)
             else:
-                self._attachment(takedown_text(name + ".com", row),
+                self._attachment(takedown_text(saved_brand(name), row),
                                  f"takedown-{domain}.txt", ctype="text/plain")
         elif u.path == "/download":
             self._download(brand, (q.get("kind", ["report"])[0]).strip().lower())
@@ -1718,23 +1853,29 @@ class Handler(BaseHTTPRequestHandler):
         elif u.path == "/progress":
             self._send(page_progress(brand))
         elif u.path == "/results":
-            self._send(page_results(brand if "." in brand else brand + ".com"))
+            self._send(page_results(brand if "." in brand else saved_brand(brand)))
         elif u.path == "/report":
             self._send(page_report(brand))
         else:
             self._send(layout("Not found", "<div class='panel empty-state'><h2>Page not found</h2></div>", polished=True), status=404)
 
-    def do_POST(self):
+    def _post(self):
         path = urlparse(self.path).path
         length = int(self.headers.get("Content-Length", 0) or 0)
         raw = self.rfile.read(length).decode("utf-8", "replace") if length else ""
         data = parse_qs(raw)
         if path == "/run":
             brand = (data.get("brand", [""])[0]).strip().lower()
-            if not brand or "." not in brand:
-                self._send(page_run("Please type a full domain, e.g. icicibank.com"))
-                return
-            self._start_scan(brand)
+            try:
+                brand=hostname(brand)
+                if len(brand.split(".")[0]) < 2:
+                    raise ValueError("Use a brand with at least two letters.")
+            except ValueError as exc:
+                return self._send(page_run(str(exc)),status=400)
+            with SCAN_LOCK:
+                if any(r['running'] and k!=brand for k,r in RUNS.items()):
+                    return self._send(page_run("A scan is already running. Please wait.",brand),status=409)
+                self._start_scan(brand)
         elif path == "/message":
             text = (data.get("text", [""])[0]).strip()
             sender = (data.get("sender", [""])[0]).strip()
@@ -1747,7 +1888,47 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, *args):
         pass
 
+def main():
+    os.umask(0o077)
+    parser=argparse.ArgumentParser(description="PhishTrace · local dashboard and DNS filter")
+    parser.add_argument("--open", action="store_true", help="Open the Protection tab")
+    parser.add_argument("--import-from", type=str, help="Copy saved v7 scan files without overwriting")
+    parser.add_argument("--dns-interface",default="127.0.0.1/32",help="Private lab interface and subnet")
+    parser.add_argument("--dns-port",type=int,default=15353)
+    parser.add_argument("--upstream",help="Optional upstream DNS server IP on port 53")
+    args=parser.parse_args()
+    if not 1<=args.dns_port<=65535:
+        parser.error("Invalid DNS port.")
+    if args.import_from:
+        import_saved(args.import_from)
+    for key in known_brands():
+        if re.fullmatch("[a-z0-9-]{1,63}",key):
+            try:
+                STORE.observe(saved_brand(key),load_rows(key))
+            except ValueError as err:
+                print("Skipped saved scan",key,err)
+    url=f"http://127.0.0.1:{PORT}/protection"
+    try:
+        web=ThreadingHTTPServer(("127.0.0.1",PORT), Handler)
+    except OSError as e:
+        raise SystemExit(f"Cannot open {url}. Stop the other app on port {PORT} first. {e}")
+    upstream=(str(ipaddress.ip_address(args.upstream)),53) if args.upstream else None
+    HUB.start(dns_port=args.dns_port, interface=args.dns_interface,upstream=upstream)
+    print("PhishTrace ·",url, flush=True)
+    if HUB.dns:
+        print("DNS filter on %s:%s" % HUB.dns.address,"· OS DNS settings unchanged.")
+    for msg in HUB.errors:
+        print(msg)
+    print("Ctrl+C stops this local server.",flush=True)
+    if args.open:
+        threading.Timer(.4,webbrowser.open,args=(url,)).start()
+    try:
+        web.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        web.server_close()
+        HUB.close()
+
 if __name__ == "__main__":
-    print(f"PhishTrace v7 web app running at http://localhost:{PORT}")
-    print("Open that address in Firefox. Stop the server with Ctrl+C.")
-    ThreadingHTTPServer(("127.0.0.1", PORT), Handler).serve_forever()
+    main()

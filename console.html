@@ -1,0 +1,171 @@
+<style>
+#hub{--mint:#047255;--edge:#dae5df;--muted:#527064;font-size:13px;font-family:system-ui,sans-serif}
+#hub h2:before{display:none}#hub h2,#hub h3{margin:0;letter-spacing:-.035em}#hub h2{font-size:28px}
+#hub h3{font-size:18px}#hub h4{margin:0}#hub p{margin:5px 0;line-height:1.5}
+#hub .mono,#hub code,#hub .host,#hub .kpi b,#hub .label{font-family:"DejaVu Sans Mono",monospace}
+#hub small,#hub .dim{color:var(--muted);font-size:12.5px}
+#hub .line,#hub .buttons{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+#hub .buttons{justify-content:flex-start;gap:7px}
+#hub .kpis{display:grid;grid-template-columns:repeat(4,1fr);margin:19px 0 16px;gap:12px}
+#hub .kpi{border:1px solid var(--edge);border-radius:12px;padding:14px 19px;background:white}
+#hub .label{font-size:11px;letter-spacing:.08em;text-transform:uppercase;font-weight:700;color:#526c62}
+#hub .kpi b{font-size:30px;line-height:1.4;display:block}
+#hub .panel{padding:19px;border:1px solid var(--edge);box-shadow:0 2px 4px #163a2706;border-radius:13px;min-width:0}
+#hub .demo{background:#e7f6ed;border:1px solid #c5e5d3;padding:15px 20px;border-radius:12px;margin-bottom:16px}
+#hub .demo .hint{flex:1;min-width:200px}
+#hub .split{display:grid;grid-template-columns:minmax(0,1.8fr) minmax(280px,1fr);gap:16px;align-items:start}
+#hub .stack{display:grid;min-width:0;grid-template-columns:minmax(0,1fr);gap:16px}
+#hub button,#hub .btn{padding:8px 12px;font-size:13px;border-radius:8px;box-shadow:none;min-height:35px}
+#hub button:not(.ghost){background:#03694e}#hub button:hover{filter:brightness(.94)}
+#hub button.danger{background:#a22d24;color:#fff}#hub button:disabled{opacity:.6}
+#hub input{border:1px solid #cbdcd2;padding:9px 11px;min-width:0;flex:1 1 145px;border-radius:7px;font-size:13px;width:100%}
+#hub .row{padding:14px 0 0;margin-top:14px;border-top:1px solid #e6ede8;overflow-wrap:anywhere}
+#hub .host{font-weight:700;color:#19392d;font-size:13px;overflow-wrap:anywhere}
+#hub .pill{background:#eaf1ee;color:#40574c;padding:4px 9px;border-radius:50px;font-size:12px;font-weight:650}
+#hub .Review{background:#fff0d7;color:#8e4e08}#hub .Contained{background:#feece9;color:#a12c23}
+#hub .on{color:#006043;background:#d9f2e6}#hub .off{color:#842921;background:#ffebe6}
+#hub .empty{margin-top:15px;border:1px dashed #cbddd3;border-radius:9px;padding:18px;color:#526c60;background:#fbfdfb}
+#hub .notice{padding:10px 14px;background:#fff5dd;border-radius:9px;color:#754211;margin:10px 0;overflow-wrap:anywhere}
+#hub form{display:flex;flex-wrap:wrap;gap:7px;margin-top:13px}
+#hub .out{font:600 12.5px monospace;background:#142d26;padding:10px;color:#b2f4d1;border-radius:7px;margin-top:10px;overflow-wrap:anywhere}
+#hub summary{cursor:pointer;color:#04694d;font-weight:650}
+#hub .instructions{line-height:1.65;overflow-wrap:anywhere}
+#hub .instructions ol{padding-left:19px}
+#hub .log{display:grid;grid-template-columns:72px 1fr;gap:10px;font-size:12px}
+#hub a{font-weight:600}
+#hub #feedKey{margin-top:10px;font-family:monospace;display:block}
+#hub #feedKey[hidden]{display:none}
+#hub .links{padding-left:12px;border-left:2px solid #64b795;margin:11px 0}
+#hub select{font:inherit;color:#214031;padding:5px 10px;border-radius:7px;background:#fff;border:1px solid var(--edge)}
+#hub .icon{display:flex;align-items:center;justify-content:center;background:#076249;width:42px;height:45px;border-radius:12px}
+#hub #activity{max-height:335px;overflow:auto}
+#hub .reviewBtns{margin-top:9px}
+#hub .reviewBtns a{font-size:12.5px;margin-left:3px}
+@media(max-width:880px){#hub .split{grid-template-columns:1fr}#hub .kpis{grid-template-columns:1fr 1fr;gap:9px}#hub .kpi{padding:12px}#hub .kpi b{font-size:25px}}
+@media(max-width:540px){#hub .label{font-size:10px}#hub .panel,#hub .demo{padding:14px}#hub .demo .buttons{width:100%}#hub h2{font-size:24px}#hub .icon{display:none}#hub .kpis{margin:12px 0}#hub .split{grid-template-columns:minmax(0,1fr)}}
+</style>
+<section id="hub">
+<div class="line"><div class="buttons">
+<div class="icon"><svg width="27" height="30" viewBox="0 0 26 30" fill="none" stroke="#c3ffdf" stroke-width="2" aria-hidden="true"><path d="M13 2 24 6v8q0 8-11 14Q2 22 2 14V6Z"/><path d="m7 14 4 4 8-8"/></svg></div>
+<div><h2>Protection</h2><div class="dim">Review reports, apply blocks and track connected clients.</div></div></div>
+<div class="buttons"><span class="pill" id="live">Connecting</span><a class="btn ghost" href="/api/hosts">Export hosts ↓</a></div></div>
+<div id="warnings"></div>
+<div class="kpis">
+<div class="kpi"><span class="label">Needs review</span><b style="color:#985710" id="pending">–</b><small>Open alerts</small></div>
+<div class="kpi"><span class="label">Blocked hosts</span><b id="rules">–</b><small id="rev">Confirmed rules</small></div>
+<div class="kpi"><span class="label">Browsers synced</span><b id="peers">–</b><small>Current / online</small></div>
+<div class="kpi"><span class="label">DNS refusals</span><b id="hits">–</b><small>Includes demo queries</small></div>
+</div>
+<div class="demo line"><div class="hint"><b id="demoTitle">Try a safe, offline demo</b>
+<p id="demoText">Use three fictional domains to see how one report becomes a shared rule.</p></div>
+<div class="buttons"><button id="load" disabled>Load demo</button><button class="ghost" id="probe">Test DNS</button></div>
+<div style="width:100%" hidden id="answer" class="out" role="status"></div></div>
+<div id="toast" hidden class="notice" role="status"></div>
+<div class="split"><div class="stack">
+<section class="panel" id="incidents"><div class="line"><h3>Incident queue</h3>
+<select id="filter" aria-label="Filter incidents"><option value="All">All cases</option><option>Review</option><option>Contained</option><option>Closed</option></select></div>
+<form id="report"><input type="text" id="host" aria-label="Report an exact hostname" autocomplete="off" maxlength="253" placeholder="Domain for review, e.g. billing.example.test" required><button>Report domain</button></form>
+<p class="dim">HIGH results open a case. Only reviewer confirmation publishes an exact host.</p>
+<div id="cases"></div></section>
+<section class="panel"><div class="line"><h3>Possible campaigns</h3><span class="pill" id="groupCount">0 groups</span></div>
+<p class="dim">Same brand, IP, registrar and registration date. These links guide an investigation and do not establish common ownership.</p>
+<div id="campaigns"></div></section>
+</div>
+<div class="stack">
+<section class="panel"><div class="line"><h3>Connected protection</h3></div>
+<div class="row"><div class="line"><b>DNS filter</b><span class="pill" id="dns"></span></div>
+<p class="dim" id="dnsinfo"></p></div>
+<div class="row"><div class="line"><b>Browser feed</b><span class="pill" id="feed"></span></div>
+<div id="clients"></div>
+<details class="instructions" style="margin-top:12px" id="setup"><summary>Pair a browser</summary>
+<ol><li>In Firefox, open <code>about:debugging#/runtime/this-firefox</code>. Choose <b>Load Temporary Add-on</b> and select <code>extension/firefox/manifest.json</code>. Reload after a restart.</li>
+<li>In Chromium, use <code>chrome://extensions</code>, enable Developer mode and load the unpacked <code>extension/chromium</code> folder instead.</li>
+<li>Copy the key into the PhishTrace extension and select <b>Pair this browser</b>. Select <b>Sync now</b> for immediate updates.</li></ol>
+<div class="buttons"><button id="copy">Copy pairing key</button><button id="rotate" class="ghost">Reset key</button></div>
+<input id="feedKey" readonly aria-label="Pairing key" hidden>
+<p class="dim">Keep this key private. Paired browsers can submit reports and read approved rules. Offline browsers keep their last rules until sync or unpairing.</p></details>
+</div></section>
+<section class="panel"><div class="line"><h3>Activity</h3><span class="dim">Local time</span></div><div id="activity"></div></section>
+</div></div>
+</section>
+<script>
+'use strict';
+const $=id=>document.getElementById(id);
+const safe=v=>String(v??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;').replaceAll("'",'&#39;');
+const empty=t=>'<div class="empty">'+safe(t)+'</div>';
+const draw=(id,html)=>{if($(id)._last!==html){$(id).innerHTML=html;$(id)._last=html;}};
+const write=(id,text)=>{$(id).textContent=text;};
+let current,delay,epoch=0;
+function notify(text){write('toast',text);$('toast').hidden=false;clearTimeout(delay);delay=setTimeout(()=>$('toast').hidden=true,6000);}
+async function api(data){
+ const opt=data?{method:'POST',headers:{'X-PhishTrace':'{{TOKEN}}','Content-Type':'application/json'},body:JSON.stringify(data)}:{};
+ const r=await fetch('/api/protection',{...opt,cache:'no-store'}), result=await r.json();
+ if(!r.ok)throw new Error(result.error||'Could not reach the dashboard.');
+ return result;
+}
+const pill=(id,text,ok)=>{write(id,text);$(id).className='pill '+(ok?'on':'off');};
+function renderCases(){
+ if(!current)return;
+ const filtered=current.cases.filter(c=>$('filter').value==='All'||$('filter').value===c.status);
+ draw('cases',filtered.map(c=>{
+ const btn=(a,t,cl='ghost')=>'<button class="'+cl+'" data-case="'+c.id+'" data-action="'+a+'">'+t+'</button>';
+ const obs=current.latest[c.host];
+ const context=obs?'<p class="dim">'+[obs.brand,obs.ip,obs.registrar,obs.created,obs.ml_prob?('ML '+Math.round(Number(obs.ml_prob)*100)+'%'):''].filter(Boolean).map(safe).join(' · ')+'</p>':'';
+ const actions=c.status==='Review'?btn('confirm','Confirm &amp; block','')+btn('dismiss','Dismiss'):
+ c.status==='Contained'?btn('revoke','Revoke block'):btn('reopen','Reopen');
+ return '<article class="row"><div class="line"><div class="host">'+safe(c.host)+'</div><span class="pill '+safe(c.status)+'">'+safe(c.status)+'</span></div>'+
+ '<p class="dim">#'+c.id+' · '+safe(c.src)+' · '+c.reports+(c.reports===1?' report':' reports')+' · '+c.hits+' DNS refusals</p><p>'+safe(c.reason)+'</p>'+context+'<div class="buttons reviewBtns">'+actions+
+ '<a href="/api/evidence?host='+encodeURIComponent(c.host)+'">Evidence ↓</a></div></article>';
+ }).join('')||empty('No cases here. Load the demo or submit a domain for review.'));
+}
+async function refresh(){
+ const start=++epoch;
+ try{
+ const v=await api();
+ if(start!==epoch)return;
+ current=v;
+ pill('live','●  Local dashboard',true);
+ draw('warnings',v.errors.map(e=>'<div class="notice">'+safe(e)+'</div>').join(''));
+ const online=v.clients.filter(p=>v.now-p.stamp<=150&&p.kind==='Browser');
+ write('peers',online.filter(p=>p.revision===v.revision).length+' / '+online.length);
+ write('pending',v.alerts);write('rules',v.hosts.length);write('hits',v.hits);write('rev','Rule revision '+v.revision);
+ pill('dns',v.dns?'Listening':'Offline',v.dns);
+ write('dnsinfo',v.dns?v.dns+' · Only queries sent here are filtered. '+(v.upstream?'System DNS settings are unchanged.':'No upstream found. Demo only.'):'Check the service error above.');
+ pill('feed',v.feed_port?'Ready':'Offline',v.feed_port);
+ draw('clients',v.clients.map(p=>'<p class="dim mono">'+safe(p.kind)+' '+safe(p.client.slice(0,6))+' · '+(v.now-p.stamp>150?'Offline':p.revision===v.revision?'Synced':'Sync pending')+'</p>').join('')||'<p class="dim">No paired clients yet. Browser protection requires the extension.</p>');
+ $('load').disabled=false;
+ $('load').textContent=v.demo?'Clear demo':'Load demo';
+ $('probe').disabled=!v.dns;
+ write('demoTitle',v.demo?'Demo  /  '+v.demo_host:'Try a safe, offline demo');
+ const test=v.cases.find(c=>c.host===v.demo_host);
+ write('demoText',!v.demo?'Use three fictional domains to see how one report becomes a shared rule.':
+ test?.status==='Contained'?'Test DNS for a refusal. Revoke the block below and test again.':
+ test?.status==='Closed'?'Test DNS again. The demo domain should resolve. Clear the demo when finished.':
+ 'Test DNS, confirm the demo case below and test again. Only the confirmed domain should be blocked.');
+ renderCases();
+ write('groupCount',v.campaigns.length+(v.campaigns.length===1?' group':' groups'));
+ draw('campaigns',v.campaigns.map(g=>'<div class="row"><div class="line"><b>'+safe(g.brand)+'</b><small class="mono">#'+safe(g.group)+'</small></div><div class="links">'+g.domains.map(d=>'<p class="host">'+safe(d)+' · <a href="/protection?host='+encodeURIComponent(d)+'">Review</a></p>').join('')+'</div><p class="dim">'+safe(g.ip)+' · '+safe(g.registrar)+' · '+safe(g.day)+'</p></div>').join('')||empty('No matching groups in the latest saved scans.'));
+ draw('activity',v.events.map(e=>'<div class="row log"><small>'+new Date(e.stamp*1000).toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'})+'</small><div><b>'+safe(e.action)+'</b><p class="host">'+safe(e.host)+'</p><small>'+safe(e.detail)+'</small></div></div>').join('')||empty('New reports and decisions will appear here.'));
+ }catch(e){pill('live','Disconnected',false);$('load').disabled=true;}
+}
+const wrap=fn=>async e=>{e.preventDefault();try{await fn(e);await refresh();}catch(err){notify(err.message);}};
+$('load').onclick=wrap(async()=>{await api({task:'demo',remove:current.demo});$('filter').value='All';$('answer').hidden=true;});
+$('probe').onclick=wrap(async()=>{const out=await api({task:'probe'});$('answer').hidden=false;write('answer','Last DNS test  /  '+current.demo_host+'  →  '+out.result);});
+$('filter').onchange=renderCases;
+$('report').onsubmit=wrap(async()=>{await api({task:'report',host:$('host').value});$('filter').value='All';$('host').value='';notify('Report recorded. The reviewer controls blocking.');});
+$('cases').addEventListener('click',e=>{ if(e.target.closest('[data-case]')) decide(e); });
+const decide=wrap(async e=>{
+ const b=e.target.closest('[data-case]');
+ if(!b)return;
+ const c=current.cases.find(c=>c.id===Number(b.dataset.case));
+ const action=b.dataset.action;
+ if(action==='confirm'&&!confirm('Confirm the evidence for '+c.host+'? This will publish the exact host to paired clients and DNS.'))return;
+ await api({task:'decision',action,host:c.host,id:c.id});
+ if(c.host===current.demo_host)$('answer').hidden=true;
+ notify({confirm:'Rule published. Paired clients apply it on sync.',dismiss:'Report dismissed.',revoke:'Block revoked. Paired clients remove it on sync.',reopen:'Case reopened.'}[action]);
+});
+$('copy').onclick=wrap(async()=>{const {key}=await api({task:'pair'});try{await navigator.clipboard.writeText(key);notify('Pairing key copied. Paste it in the extension.');}catch(e){$('feedKey').value=key;$('feedKey').hidden=false;$('feedKey').select();}});
+$('rotate').onclick=wrap(async()=>{if(confirm('Disconnect all clients? Old rules stay on offline browsers until they pair or unpair.')){await api({task:'rotate'});$('feedKey').value='';$('feedKey').hidden=true;notify('New key created. Pair clients again.');}});
+$('host').value=new URLSearchParams(location.search).get('host')||'';
+refresh();setInterval(refresh,5000);
+</script>

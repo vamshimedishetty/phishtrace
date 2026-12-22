@@ -1,0 +1,76 @@
+# PhishTrace for Kali Linux
+
+Your original Home, Run a scan, Check a link, Email & SMS and Watchlist pages are still here. The new **Protection** tab brings all five Set 1 features together.
+
+## Start here
+
+Run your existing PhishTrace app from the project folder. The [README](README.md) covers the first installation.
+
+    source venv/bin/activate
+    python3 webapp.py
+
+Open [Protection](http://127.0.0.1:8090/protection). Keep the terminal running and use Ctrl+C to stop it. No new Python packages are required for the protection features. The optional Kali system package whois supplies registration fields for live scans. Missing or redacted records reduce campaign matches. If your old environment and scans are in this same checkout, no import is necessary.
+
+## Try the demo in one minute
+
+1. In **Protection** click **Load demo**. You will see a case for verify.riverbank.test and a possible campaign with two related names. The third name shares its IP but has a different registration date and stays out of the group.
+2. Click **Test DNS**. The local resolver returns the reserved demonstration address 192.0.2.25.
+3. Select **Confirm & block** on the fictional case and confirm. Click **Test DNS** again. The real UDP query now returns **REFUSED**. You can also paste verify.riverbank.test in **Check a link** to see the local rule alongside the ML score.
+4. Download **Evidence** to see the case, initial scan snapshot, latest observations and timeline. Select **Revoke block**, then **Test DNS**. The address resolves again.
+5. **Clear demo** removes synthetic cases, events and sample observations. It also withdraws any active demo rule. Use .test only for these examples. No candidate website is opened.
+
+## Pair Firefox on Kali
+
+1. Open about:debugging#/runtime/this-firefox in Firefox 133 or newer. Choose **Load Temporary Add-on** and select the file extension/firefox/manifest.json inside this folder. A temporary add-on must be loaded again after restarting Firefox.
+2. In PhishTrace open **Protection → Pair a browser → Copy pairing key**.
+3. In the browser extensions menu open **PhishTrace Protection**, paste the key, and click **Pair this browser**. If prompted, grant its local 127.0.0.1 permission. Keep the key private.
+4. The extension refreshes approximately every minute while active. Use **Sync now** after a decision for an immediate check. The dashboard shows clients that acknowledged the current rule revision within the last 150 seconds. After confirming a demo case and syncing, its exact hostname is blocked for HTTP and HTTPS page or frame navigation. A browser may show its own blocked-request page. An unblocked .test name normally cannot load a website. Use **Test DNS** to demonstrate the difference.
+5. **Unpair and remove rules** clears that browser's local rules. Disconnecting a device, stopping the server or resetting the pairing key leaves its last rules installed until it syncs again or is unpaired.
+
+The Chromium build uses the same rules. In chrome://extensions enable Developer mode, select **Load unpacked**, select extension/chromium, and pair it the same way.
+
+## How the five features work together
+
+| Feature | Behaviour |
+|---|---|
+| Collective response | A paired browser can submit a hostname. The local reviewer decides. Each paired client downloads the same revision, applies it locally, and acknowledges it. |
+| Browser protection | Manifest V3 declarative rules block page and frame requests to confirmed exact hostnames. No browsing history is sent. The lab build supports up to 500 active hosts. |
+| DNS protection | The local DNS proxy applies decisions immediately to queries sent to its port. Allowed requests go to the configured upstream. The demo names are served locally. |
+| Campaign correlation | Groups in the latest scan share a brand, IP, registrar and registration date. The rule excludes unresolved names and records marked brand-owned. Similarity is an investigation lead. |
+| Automated incident response | HIGH scan findings open cases with local alerts and evidence. Manual and browser reports join the queue. Confirmation publishes a rule, updates the API and exports, and records the decision. Revocation withdraws the rule. |
+
+**Human review matters.** The queue cannot confirm cases by vote count or ML score. Review evidence before blocking. Dismiss a false alarm or reopen it for a new review. A repeated report on an already closed case adds an event without automatically overriding the reviewer. Takedown drafts are available in Results. Nothing is sent to a registrar automatically. A local block cannot take a site offline.
+
+## Use two devices in an authorised lab
+
+The dashboard listens only on 127.0.0.1 port 8090. The paired-client service has its own loopback port 8091 and key. Test two independent browser profiles on the Kali machine first. To use a second machine with an existing authorised SSH connection to Kali, forward only the client port from that machine. Replace username and kali-host with your own details.
+
+    ssh -N -L 127.0.0.1:8091:127.0.0.1:8091 username@kali-host
+
+Leave the tunnel open and pair the second extension with the same key. Only use trusted accounts. The local dashboard assumes a trusted single-user machine and has no separate admin login. Never expose the dashboard or the client service to the public network. The client key allows reports and feed downloads. Protect the state folder and do not distribute an already used project folder.
+
+## DNS scope
+
+The default DNS proxy accepts TCP and UDP on 127.0.0.1 port 15353. Test it independently with this optional command if dig is installed.
+
+    dig @127.0.0.1 -p 15353 verify.riverbank.test A
+
+For a controlled lab network, the following example assumes the Kali machine already owns 192.168.50.10 on that /24. Replace this example with your private lab interface. The service limits clients to that subnet. Do not use it on a shared network without the administrator's permission.
+
+    python3 webapp.py --dns-interface 192.168.50.10/24 --dns-port 15353
+
+A managed lab resolver that supports a custom upstream port can forward queries to that address and port. Set --upstream to a separate approved resolver IP if the default OS resolver would point back to this proxy. Prevent forwarding loops. No router or system settings are changed by these commands. Clients using different resolvers, cached answers or direct IP addresses can bypass this layer. The proxy checks exact question names only. It does not inspect paths or all CNAME targets. This is a teaching implementation for small labs.
+
+**Export hosts** downloads a static snapshot of confirmed exact names for IPv4 and IPv6. Replace a previously deployed export after revocation. Per-scan PDF and hosts exports also use confirmed names only.
+
+## Data and verification
+
+- The app stores incidents and the pairing key in state/protection.sqlite3. Local scan CSVs and text reports remain in the project directory. Only reviewed hosts, rule revisions and sync metadata are exchanged with paired clients. Members can explicitly submit hostnames.
+- Check a link and Email & SMS post to the local app. The message rules focus on English. A low score cannot establish safety. The original JSON endpoint /api/check?domain=example.test includes the new blocked and protection fields alongside the ML score.
+- Keep your local phishtrace_model.pkl in the project folder. It supplies the ML score. The dashboard, demo and client rules also work before training, with ML-dependent features unavailable until the model is present and the app restarts.
+- The repository excludes the training dataset and local results. Reported benchmark accuracy measures the supplied dataset, not live coverage.
+- Run the offline tests from the project directory with the command below. The two JavaScript tests use Node 20+ when installed. In a clean checkout without the private model file, the model check is skipped and HTTP tests use a fixed score. The JavaScript tests exercise dashboard logic and extension rules with simulated browser interfaces and a real local Python server. They do not require installing an extension.
+
+    python3 -B -m unittest discover -s tests -v
+
+For manual browser verification, use the demo, pair a profile, confirm and sync, then check the extension's active rule count. Revoke and sync to check that the count returns to its initial value. Review local DNS results separately. Testing in this package used synthetic scan data and local sockets. Live WHOIS availability and browser behaviour depend on your Kali setup.

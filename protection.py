@@ -1,0 +1,306 @@
+"""Shared incident queue, auditable decisions, campaign evidence and versioned block feed."""
+from collections import defaultdict
+from contextlib import contextmanager
+import datetime as dt
+import hashlib
+import ipaddress
+import json
+from pathlib import Path
+import re
+import secrets
+import sqlite3
+import time
+
+DEMO = "verify.riverbank.test"
+DEMO_HOSTS = (DEMO, "login.riverbank.test", "help.riverbank.test")
+DEMO_BRAND = "riverbank.test"
+MAX_RULES = 500
+LABEL = re.compile(r'[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?')
+
+
+def hostname(value):
+    if not isinstance(value, str):
+        raise ValueError("Enter a host name.")
+    value = value.strip().lower().removesuffix('.')
+    if not value or len(value) > 253 or any(c in value for c in '/:@?#\\'):
+        raise ValueError("Enter just the domain, without a path, port or login.")
+    value = value.encode("idna").decode('ascii').lower()
+    parts = value.split('.')
+    if (len(parts) < 2 or len(value) > 253 or not all(LABEL.fullmatch(p) for p in parts)
+            or parts[-1].isdigit() or parts[-1] in ('local','localhost','internal','home','arpa')):
+        raise ValueError("Use a valid public host name or a reserved .test name.")
+    return value
+
+
+def clean_ip(value):
+    try:
+        return str(ipaddress.ip_address(value))
+    except ValueError:
+        return ''
+
+
+def campaign_groups(rows):
+    """Do not join on shared hosting, a registrar or brand similarity alone."""
+    by_ip = defaultdict(list)
+    for row in rows:
+        ip = clean_ip(row.get('ip', ''))
+        if ip and row.get('brand_owned') != 'yes' and row.get('dns_status') == 'ALIVE':
+            by_ip[(row['brand'], ip)].append(row)
+    groups = []
+    for (brand, ip), values in sorted(by_ip.items()):
+        # Keep pairwise evidence. Do not infer A and C are related just because both
+        # have different matches to B, particularly on generic shared hosting.
+        seen = defaultdict(set)
+        for row in values:
+            try:
+                date = dt.date.fromisoformat(row['created'])
+            except (KeyError, ValueError, TypeError):
+                continue
+            reg = str(row.get('registrar') or '').casefold().strip()
+            if reg in ('unknown','redacted','n/a','none','-',''):
+                continue
+            seen[(date.isoformat(), reg)].add(row['candidate_domain'])
+        for (day, reg), domains in sorted(seen.items()):
+            if len(domains) < 2:
+                continue
+            groups.append(dict(brand=brand, domains=sorted(domains), ip=ip,
+                               registrar=reg, day=day,
+                               group=hashlib.sha256(json.dumps([brand,ip,reg,day]).encode()).hexdigest()[:8]))
+    return groups
+
+
+class Store:
+    def __init__(self, folder):
+        folder = Path(folder)
+        folder.mkdir(parents=True, exist_ok=True, mode=0o700)
+        self.path = folder / "protection.sqlite3"
+        with self.db(True) as db:
+            db.executescript("""
+                CREATE TABLE IF NOT EXISTS meta(k TEXT PRIMARY KEY,v TEXT NOT NULL);
+                CREATE TABLE IF NOT EXISTS cases(
+                  id INTEGER PRIMARY KEY AUTOINCREMENT, host TEXT UNIQUE, status TEXT, src TEXT,
+                  reason TEXT, created INTEGER, updated INTEGER, reports INTEGER, demo INTEGER);
+                CREATE TABLE IF NOT EXISTS events(
+                  id INTEGER PRIMARY KEY, stamp INTEGER, host TEXT, action TEXT, detail TEXT);
+                CREATE TABLE IF NOT EXISTS observations(
+                  brand TEXT, host TEXT, record TEXT, PRIMARY KEY(brand,host));
+                CREATE TABLE IF NOT EXISTS initial_evidence(
+                  host TEXT PRIMARY KEY, record TEXT);
+                CREATE TABLE IF NOT EXISTS peers(
+                  client TEXT PRIMARY KEY, stamp INTEGER, revision INTEGER, kind TEXT);
+                CREATE TABLE IF NOT EXISTS hits(
+                  host TEXT PRIMARY KEY, amount INTEGER, stamp INTEGER);
+                CREATE TABLE IF NOT EXISTS alerts(
+                  host TEXT PRIMARY KEY, stamp INTEGER, reason TEXT);
+            """)
+            for k,v in [('revision','0'),('pair',secrets.token_urlsafe(32))]:
+                db.execute("INSERT OR IGNORE INTO meta VALUES(?,?)",(k,v))
+
+    @contextmanager
+    def db(self, write=False):
+        db = sqlite3.connect(self.path, timeout=8)
+        db.row_factory = sqlite3.Row
+        try:
+            if write:
+                db.execute("BEGIN IMMEDIATE")
+            else:
+                db.execute("BEGIN")
+            yield db
+            db.commit()
+        except BaseException:
+            db.rollback()
+            raise
+        finally:
+            db.close()
+
+    @staticmethod
+    def _value(db, key):
+        return db.execute("SELECT v FROM meta WHERE k=?", (key,)).fetchone()[0]
+
+    def key(self):
+        with self.db() as db:
+            return self._value(db,'pair')
+
+    def rotate(self):
+        with self.db(True) as db:
+            db.execute("UPDATE meta SET v=? WHERE k='pair'",(secrets.token_urlsafe(32),))
+            db.execute("DELETE FROM peers")
+            self._log(db,'local','Key changed','Previous pairing key revoked. Pair clients again.')
+
+    @staticmethod
+    def _log(db,host,action,detail):
+        db.execute("INSERT INTO events(stamp,host,action,detail) VALUES(?,?,?,?)",
+                   (int(time.time()),host,action,detail))
+
+    @staticmethod
+    def _bump(db):
+        db.execute("UPDATE meta SET v=CAST(v AS INTEGER)+1 WHERE k='revision'")
+
+    def _report(self,db,host,source,reason,demo=False):
+        now = int(time.time())
+        case = db.execute("SELECT * FROM cases WHERE host=?",(host,)).fetchone()
+        if case:
+            if source in ('Automatic scan','Demo'):
+                return case['id']
+            db.execute("UPDATE cases SET reports=reports+1,updated=? WHERE host=?", (now,host))
+            self._log(db,host,'Report added',source+' · '+reason+' · decision unchanged')
+            return case['id']
+        count = db.execute("SELECT count(*) FROM cases WHERE status='Review'").fetchone()[0]
+        if count >= 3000:
+            raise ValueError("Review queue full. Close old cases first.")
+        cur = db.execute("""INSERT INTO cases(host,status,src,reason,created,updated,reports,demo)
+                          VALUES(?,'Review',?,?,?,?,1,?)""", (host,source,reason,now,now,int(demo)))
+        db.execute("INSERT OR REPLACE INTO alerts VALUES(?,?,?)",(host,now,reason))
+        data = [json.loads(r[0]) for r in db.execute(
+            "SELECT record FROM observations WHERE host=?", (host,))]
+        db.execute("INSERT OR REPLACE INTO initial_evidence VALUES(?,?)",(host,json.dumps(data)))
+        self._log(db,host,'Case opened',source+' · '+reason)
+        return cur.lastrowid
+
+    def report(self,host,source='Local report',reason='Requested manual review'):
+        host = hostname(host)
+        with self.db(True) as db:
+            return self._report(db,host,source,reason)
+
+    def decide(self, host, action, expected):
+        host = hostname(host)
+        actions = {'confirm':('Review','Contained','Confirmed by reviewer. Exact host published.'),
+                   'dismiss':('Review','Closed','Reviewer dismissed the report.'),
+                   'revoke':('Contained','Closed','Rule withdrawn. Replace any exported hosts files.'),
+                   'reopen':('Closed','Review','Returned to review. No rule published.')}
+        if action not in actions:
+            raise ValueError("Unknown decision.")
+        before,after,detail = actions[action]
+        with self.db(True) as db:
+            case = db.execute("SELECT * FROM cases WHERE host=?", (host,)).fetchone()
+            if not case or case['status'] != before or expected != case['id']:
+                raise ValueError("Case changed. Refresh the queue and review again.")
+            if after == 'Contained':
+                n = db.execute("SELECT count(*) FROM cases WHERE status='Contained'").fetchone()[0]
+                if n >= MAX_RULES:
+                    raise ValueError("Local extension limit reached. Review existing rules.")
+            if 'Contained' in (before,after):
+                self._bump(db)
+            if after == 'Review':
+                db.execute("INSERT OR REPLACE INTO alerts VALUES(?,?,?)",(host,int(time.time()),detail))
+            else:
+                db.execute("DELETE FROM alerts WHERE host=?",(host,))
+            db.execute("UPDATE cases SET status=?,updated=? WHERE host=?",(after,int(time.time()),host))
+            self._log(db,host,after,detail)
+
+    def decision(self,host):
+        try:
+            host = hostname(host)
+        except (ValueError,UnicodeError):
+            return 'Unlisted'
+        with self.db() as db:
+            r=db.execute("SELECT status FROM cases WHERE host=?", (host,)).fetchone()
+            return r[0] if r else 'Unlisted'
+
+    def blocked(self,host):
+        return self.decision(host)=='Contained'
+
+    def hit(self,host):
+        with self.db(True) as db:
+            if db.execute("SELECT 1 FROM cases WHERE host=? AND status='Contained'",(host,)).fetchone():
+                db.execute("""INSERT INTO hits VALUES(?,1,?) ON CONFLICT(host)
+                              DO UPDATE SET amount=amount+1,stamp=excluded.stamp""",(host,int(time.time())))
+
+    def _feed(self,db):
+        return {'revision':int(self._value(db,'revision')),
+                'hosts':[r[0] for r in db.execute(
+                    "SELECT host FROM cases WHERE status='Contained' ORDER BY host")]}
+
+    def feed(self):
+        with self.db() as db:
+            return self._feed(db)
+
+    def sync(self, client, version, kind):
+        if not isinstance(client,str) or not re.fullmatch(r'[a-f0-9]{16,32}',client):
+            raise ValueError('Invalid installation ID.')
+        if type(version) is not int or version < -1 or kind not in ('Browser','DNS'):
+            raise ValueError('Invalid status.')
+        with self.db(True) as db:
+            feed = self._feed(db)
+            if version > feed['revision']:
+                version = -1
+            db.execute("INSERT OR REPLACE INTO peers VALUES(?,?,?,?)",
+                       (client,int(time.time()),version,kind))
+            db.execute("DELETE FROM peers WHERE stamp<?",(int(time.time())-86400*7,))
+            return feed
+
+    def _observe(self, db, brand, rows, demo=False):
+        db.execute("DELETE FROM observations WHERE brand=?", (brand,))
+        for r in rows:
+            try:
+                host=hostname(r['candidate_domain'])
+            except (KeyError,ValueError):
+                continue
+            item = {k:str(r.get(k) if r.get(k) is not None else '')[:150] for k in
+                    ('trick','ip','created','registrar','brand_owned','dns_status',
+                     'final_risk','abuse_email','ml_prob','distance')}
+            item.update(brand=brand,candidate_domain=host)
+            db.execute("INSERT OR REPLACE INTO observations VALUES(?,?,?)",
+                       (brand,host,json.dumps(item)))
+            if item['final_risk']=='HIGH' and item['brand_owned']!='yes':
+                self._report(db,host,'Demo' if demo else 'Automatic scan',
+                             'HIGH scan result for '+brand+' · evidence needs review',demo)
+
+    def observe(self, brand, rows):
+        with self.db(True) as db:
+            self._observe(db,hostname(brand),rows)
+
+    def demo(self,remove=False):
+        with self.db(True) as db:
+            if remove:
+                changed=db.execute("SELECT 1 FROM cases WHERE demo=1 AND status='Contained'").fetchone()
+                for name in ('hits','alerts','events','initial_evidence'):
+                    db.execute('DELETE FROM '+name+' WHERE host IN (SELECT host FROM cases WHERE demo=1)')
+                db.execute("DELETE FROM cases WHERE demo=1")
+                db.execute("DELETE FROM observations WHERE brand=?", (DEMO_BRAND,))
+                if changed:
+                    self._bump(db)
+                return
+            rows=[]
+            for i,h in enumerate(DEMO_HOSTS):
+                rows.append(dict(candidate_domain=h,ip='192.0.2.25',registrar='Demo Registrar',
+                                 created='2026-01-12' if i!=2 else '2023-07-01',
+                                 brand_owned='no',dns_status='ALIVE',final_risk='HIGH' if i==0 else 'MEDIUM',
+                                 trick='Synthetic banking message',abuse_email='',distance=''))
+            self._observe(db,DEMO_BRAND,rows,True)
+
+    def detail(self,host):
+        host=hostname(host)
+        with self.db() as db:
+            case=db.execute("SELECT * FROM cases WHERE host=?",(host,)).fetchone()
+            if not case:
+                raise ValueError('No case found.')
+            before=db.execute("SELECT record FROM initial_evidence WHERE host=?",(host,)).fetchone()
+            return {'case':dict(case),'at_open':json.loads(before[0]) if before else [],'observations':[json.loads(row[0]) for row in db.execute(
+                "SELECT record FROM observations WHERE host=?", (host,))],
+                'history':[dict(r) for r in db.execute(
+                    "SELECT stamp,action,detail FROM events WHERE host=? ORDER BY id",(host,))]}
+
+    def view(self):
+        with self.db() as db:
+            runs = [json.loads(r[0]) for r in db.execute("SELECT record FROM observations")]
+            evidence={r['candidate_domain']:r for r in runs}
+            return dict(self._feed(db),latest=evidence,cases=[dict(r) for r in db.execute(
+                """SELECT c.*,coalesce(h.amount,0) AS hits FROM cases c LEFT JOIN hits h USING(host)
+                 ORDER BY CASE c.status WHEN 'Review' THEN 0 WHEN 'Contained' THEN 1 ELSE 2 END, c.updated DESC, c.id DESC""")],
+                alerts=db.execute("SELECT count(*) FROM alerts").fetchone()[0],
+                campaigns=campaign_groups(runs),
+                demo=any(r['brand']==DEMO_BRAND for r in runs),
+                events=[dict(r) for r in db.execute("SELECT * FROM events ORDER BY id DESC LIMIT 80")],
+                clients=[dict(r) for r in db.execute("SELECT * FROM peers ORDER BY stamp DESC")],
+                hits=db.execute("SELECT coalesce(sum(amount),0) FROM hits").fetchone()[0],
+                now=int(time.time()))
+
+    def hosts_text(self, only=None):
+        snapshot=self.feed()
+        hosts = snapshot['hosts']
+        if only is not None:
+            hosts = [h for h in hosts if h in only]
+        return ('# PhishTrace reviewed exact hosts / revision '+str(snapshot['revision'])+
+                '\n# Static export. Replace after every change.\n'+
+                ''.join('0.0.0.0 '+h+'\n:: '+h+'\n' for h in hosts))

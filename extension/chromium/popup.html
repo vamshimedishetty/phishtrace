@@ -1,0 +1,14 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><title>PhishTrace</title>
+<style>
+*{box-sizing:border-box}body{width:325px;margin:0;padding:19px;background:#f7faf8;color:#173829;font:13px/1.55 system-ui}
+h1{font:700 20px monospace;margin:0 0 10px}h1 span{color:#007b59}input,button{font:inherit;width:100%;border:1px solid #b8d1c4;border-radius:7px;padding:9px;margin-top:6px} button{background:#03674d;color:white;font-weight:bold;cursor:pointer}button#clear{background:white;color:#384f47}p{margin:9px 0}small{display:block;margin:10px 0;color:#50665c}#status{border:1px solid #bad8ca;border-radius:9px;padding:10px;background:#e6f5ec}#note{color:#883800;overflow-wrap:anywhere}hr{border:0;border-bottom:1px solid #dae8e0;margin:12px 0}
+</style>
+<h1>~/phish<span>trace</span></h1>
+<div id="status"></div><p id="note" role="status"></p>
+<form id="pair"><label>Pairing key<input id="key" type="password" required autocomplete="off" placeholder="From the Protection tab"></label><button>Pair this browser</button></form>
+<div id="paired" hidden>
+<button id="sync">Sync now</button><hr>
+<form id="report"><label>Report a domain<input id="host" required placeholder="verify.riverbank.test" autocomplete="off"></label><button>Send for review</button></form>
+<small>Only the hostname you submit leaves this browser. No page history is sent.</small>
+<button id="clear">Unpair and remove rules</button></div>
+<script src="popup.js"></script></html>

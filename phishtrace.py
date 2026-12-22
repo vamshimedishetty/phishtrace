@@ -14,6 +14,7 @@
 #   python3 phishtrace.py icicibank.com
 
 import socket
+import shutil
 import subprocess
 import sys
 import csv
@@ -102,6 +103,8 @@ def read_whois(domain, name, brand):
     honestly reporting 'unknown'."""
     empty = {"created": None, "age_years": None, "registrar": None,
              "brand_owned": False, "abuse_email": None}
+    if not shutil.which("whois") or domain.startswith("-"):
+        return empty
     for attempt in range(2):
         try:
             result = subprocess.run(["whois", domain], capture_output=True,
@@ -172,14 +175,20 @@ def extract_features(url, brand_name):
     }
 
 def load_model():
+    """Load the locally trained model from this installation, never from a request."""
     import joblib
-    bundle = joblib.load("phishtrace_model.pkl")
+    filename = os.path.join(os.path.dirname(os.path.abspath(__file__)), "phishtrace_model.pkl")
+    bundle = joblib.load(filename)
     return bundle["model"], bundle["features"]
 
 def ml_score(model, features_order, url, brand_name):
     """Phishing probability (0 to 1) the model assigns to this name."""
     feats = extract_features(url, brand_name)
     row = [[feats[f] for f in features_order]]
+    if hasattr(model, "feature_names_in_"):
+        # Match the training schema and let sklearn detect incompatible column orders.
+        import pandas as pd
+        row = pd.DataFrame(row, columns=features_order)
     return float(model.predict_proba(row)[0][1])
 
 # ======================================================================
@@ -236,7 +245,7 @@ def write_report(brand, rows, new_alive, path):
             f"- {r['candidate_domain']} | {r['trick']} | distance {r['distance']} | "
             f"{r['dns_status']} {r['ip']} | created {r['created']} age {r['age_years']} | "
             f"registrar {r['registrar']} | brand-owned {r['brand_owned']} | "
-            f"ML phishing probability {r['ml_prob']} | FINAL: {r['final_risk']}")
+            f"ML pattern score {r['ml_prob']} | FINAL: {r['final_risk']}")
     if new_alive:
         lines.append("")
         lines.append("NEW SINCE LAST RUN (watch mode)")
@@ -249,14 +258,14 @@ def write_report(brand, rows, new_alive, path):
         lines.append("No HIGH-risk domains in this run - nothing to file.")
     for r in high:
         lines.append("")
-        lines.append(f"Abusive domain: {r['candidate_domain']}")
+        lines.append(f"Reported domain: {r['candidate_domain']}")
         lines.append(f"Imitates: {brand} (edit distance {r['distance']} - {r['trick']})")
         lines.append(f"Registered: {r['created']} (age {r['age_years']} years)")
         lines.append(f"Registrar: {r['registrar']}")
         lines.append(f"Registrar abuse contact: {r['abuse_email']}")
         lines.append(f"Resolves to: {r['ip']}")
-        lines.append(f"ML phishing probability: {r['ml_prob']}")
-        lines.append("Requested action: suspension for phishing / brand impersonation.")
+        lines.append(f"ML pattern score: {r['ml_prob']}")
+        lines.append("Review the evidence and request investigation only if justified.")
     lines.append("")
     lines.append("Note: PhishTrace reports risk with evidence. It does not declare")
     lines.append("any domain guilty - a human reviews before any complaint is filed.")
@@ -275,8 +284,7 @@ def main():
         print("ML model loaded (Package 1).")
     except Exception as e:
         print(f"Could not load phishtrace_model.pkl ({e}).")
-        print("Run this inside ~/phishtrace with the venv active:")
-        print("  source venv/bin/activate")
+        print("Activate the project environment and run python3 train_model.py if the model is missing.")
         return
 
     variants = generate_variants(name)

@@ -10,3 +10,13 @@ new_*.txt
 *.save
 *.save.*
 themes.zip
+
+# Local protection database, pairing key, scan data and temporary files
+/state/
+*.sqlite3*
+/brand_*.txt
+/results_final_*.csv.tmp
+/forest.json.gz
+.env
+.env.*
+*.pyc

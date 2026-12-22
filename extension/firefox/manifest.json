@@ -1,0 +1,29 @@
+{
+  "manifest_version": 3,
+  "name": "PhishTrace Protection",
+  "version": "1.0.0",
+  "description": "Applies reviewed PhishTrace host rules locally. Reports only the domain you submit.",
+  "permissions": [
+    "alarms",
+    "storage",
+    "declarativeNetRequest"
+  ],
+  "host_permissions": [
+    "http://127.0.0.1/*"
+  ],
+  "action": {
+    "default_title": "PhishTrace",
+    "default_popup": "popup.html"
+  },
+  "background": {
+    "scripts": [
+      "background.js"
+    ]
+  },
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "protection@phishtrace.test",
+      "strict_min_version": "133.0"
+    }
+  }
+}
