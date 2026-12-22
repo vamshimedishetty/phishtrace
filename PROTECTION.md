@@ -13,11 +13,19 @@ Open [Protection](http://127.0.0.1:8090/protection). Keep the terminal running a
 
 ## Try the demo in one minute
 
-1. In **Protection** click **Load demo**. You will see a case for verify.riverbank.test and a possible campaign with two related names. The third name shares its IP but has a different registration date and stays out of the group.
+1. In **Protection** click **Load demo**. The queue adds one HIGH case for verify.riverbank.test and two MEDIUM cases for login.riverbank.test and help.riverbank.test. Try the risk filters, then choose **HIGH** to find verify.riverbank.test.
 2. Click **Test demo DNS**. The local resolver returns the reserved demonstration address 192.0.2.25.
-3. Select **Confirm & block** on the fictional case and confirm. Click **Test demo DNS** again. The UDP query now returns **REFUSED**. Each refusal adds one to the case and the dashboard total. You can also paste verify.riverbank.test in **Check a link** to see the local rule alongside the ML score.
+3. Select **Confirm & block** on verify.riverbank.test and confirm. Click **Test demo DNS** again. The UDP query now returns **REFUSED**. Each refusal adds one to the case and the dashboard total. You can also paste verify.riverbank.test in **Check a link** to see the local rule alongside the ML score.
 4. Download **Evidence** to see the case, initial scan snapshot, latest observations and timeline. Select **Revoke block**, then **Test demo DNS**. The address resolves again.
 5. **Clear demo** removes synthetic cases, events and sample observations. It also withdraws any active demo rule. Use .test only for these examples. No candidate website is opened.
+
+## Review HIGH and MEDIUM findings
+
+PhishTrace opens a case for each distinct HIGH or MEDIUM hostname unless the scan marks it as brand-owned. This includes saved findings when you start the updated app. Repeated scans preserve decisions, report counts and the original evidence. Only **Confirm & block** publishes a rule.
+
+Use the status menu and risk buttons together. For example, choose **Review** and **MEDIUM** to see only pending MEDIUM cases. The numbers on the buttons count cases with the selected status. **Other** appears for cases with a different risk or no scan rating, such as manual reports.
+
+The risk badge shows the latest scan rating. If several brands' latest scans contain the same hostname, the queue shows the highest rating and the matching scan details. **Evidence** keeps the original findings alongside current observations. A rating alone does not prove phishing.
 
 ## Pair Firefox on Kali
 
@@ -59,7 +67,7 @@ Sharing Wi-Fi does not connect the devices automatically. With the default setti
 | Browser protection | Manifest V3 declarative rules block page and frame requests to confirmed exact hostnames. No browsing history is sent. The lab build supports up to 500 active hosts. |
 | DNS protection | The local DNS proxy applies decisions immediately to queries sent to its port. Allowed requests go to the configured upstream. The demo names are served locally. |
 | Campaign correlation | Groups in the latest scan share a brand, IP, registrar and registration date. The rule excludes unresolved names and records marked brand-owned. Similarity is an investigation lead. |
-| Automated incident response | HIGH scan findings open cases with local alerts and evidence. Manual and browser reports join the queue. Confirmation publishes a rule, updates the API and exports, and records the decision. Revocation withdraws the rule. |
+| Automated incident response | HIGH and MEDIUM findings open cases with local alerts and evidence. Manual and browser reports join the queue. Confirmation publishes a rule, updates the API and exports, and records the decision. Revocation withdraws the rule. |
 
 **Human review matters.** The queue cannot confirm cases by vote count or ML score. Review evidence before blocking. Dismiss a false alarm or reopen it for a new review. A repeated report on an already closed case adds an event without automatically overriding the reviewer. Takedown drafts are available in Results. Nothing is sent to a registrar automatically. A local block cannot take a site offline.
 

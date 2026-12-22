@@ -41,6 +41,15 @@
 #hub #activity{max-height:335px;overflow:auto}
 #hub .reviewBtns{margin-top:9px}
 #hub .reviewBtns a{font-size:12.5px;margin-left:3px}
+#hub .risks{margin:14px 0 2px}
+#hub .risks button{padding:6px 11px;min-height:32px;font-size:12px;border-radius:18px;font-variant-numeric:tabular-nums}
+#hub .risks button[hidden]{display:none}
+#hub .risks button[aria-pressed="true"]{background:#e5f5ed;color:#005740;border-color:#047255}
+#hub .risk{font:700 11px "DejaVu Sans Mono",monospace;color:#526c62;letter-spacing:.03em}
+#hub .risk.high{color:#ac281c}
+#hub .risk.medium{color:#8e5100}
+#hub .risk.high::before,#hub .risk.medium::before,#hub #riskHigh::before,#hub #riskMedium::before{content:"";display:inline-block;width:7px;height:7px;border-radius:50%;margin-right:6px;vertical-align:1px;background:#c83729}
+#hub .risk.medium::before,#hub #riskMedium::before{background:#d47c08}
 #hub .feedback{margin-top:10px}
 #hub .feedback button{padding:5px 9px;min-height:29px;font-size:12px}
 #hub #learning{overflow-wrap:anywhere}
@@ -66,15 +75,21 @@
 <div class="kpi"><span class="label">DNS refusals</span><b id="hits">–</b><small>Local blocks, including DNS tests</small></div>
 </div>
 <div class="demo line"><div class="hint"><b id="demoTitle">Try a safe, offline demo</b>
-<p id="demoText">Use three fictional domains to see how one report becomes a shared rule.</p></div>
+<p id="demoText">Try one HIGH and two MEDIUM cases using fictional domains.</p></div>
 <div class="buttons"><button id="load" disabled>Load demo</button><button class="ghost" id="probe" disabled>Test demo DNS</button></div>
 <div style="width:100%" hidden id="answer" class="out" role="status"></div></div>
 <div id="toast" hidden class="notice" role="status"></div>
 <div class="split"><div class="stack">
 <section class="panel" id="incidents"><div class="line"><h3>Incident queue</h3>
-<select id="filter" aria-label="Filter incidents"><option value="All">All cases</option><option>Review</option><option>Contained</option><option>Closed</option></select></div>
+<select id="filter" aria-label="Filter by case status"><option value="All">All cases</option><option>Review</option><option>Contained</option><option>Closed</option></select></div>
 <form id="report"><input type="text" id="host" aria-label="Report an exact hostname" autocomplete="off" maxlength="253" placeholder="Domain for review, e.g. billing.example.test" required><button>Report domain</button></form>
-<p class="dim">HIGH results open a case. Only reviewer confirmation publishes an exact host.</p>
+<p class="dim">HIGH and MEDIUM findings open cases for review. Only a reviewer can confirm a block.</p>
+<div class="buttons risks" role="group" aria-label="Filter by scan risk">
+<button type="button" class="ghost" id="riskAll" aria-pressed="true">All risks</button>
+<button type="button" class="ghost" id="riskHigh" aria-pressed="false">HIGH</button>
+<button type="button" class="ghost" id="riskMedium" aria-pressed="false">MEDIUM</button>
+<button type="button" class="ghost" id="riskOther" aria-pressed="false" title="Other ratings and cases without a scan" hidden>Other</button>
+</div>
 <div id="cases"></div></section>
 <section class="panel"><div class="line"><h3>Possible campaigns</h3><span class="pill" id="groupCount">0 groups</span></div>
 <p class="dim">Same brand, IP, registrar and registration date. These links guide an investigation and do not establish common ownership.</p>
@@ -131,14 +146,34 @@ async function api(data){
  return result;
 }
 const pill=(id,text,ok)=>{write(id,text);$(id).className='pill '+(ok?'on':'off');};
+const riskFilters={riskAll:'All risks',riskHigh:'HIGH',riskMedium:'MEDIUM',riskOther:'Other'};
+let selectedRisk='riskAll';
+const riskGroup=c=>c.risk==='HIGH'?'riskHigh':c.risk==='MEDIUM'?'riskMedium':'riskOther';
+function resetFilters(){
+ $('filter').value='All';
+ selectedRisk='riskAll';
+}
 function renderCases(){
  if(!current)return;
  if(lastTest&&lastTest.hits!==current.hits)lastTest=null;
  $('answer').hidden=!lastTest?.demo;
- const filtered=current.cases.filter(c=>$('filter').value==='All'||$('filter').value===c.status);
+ const status=$('filter').value;
+ const matching=current.cases.filter(c=>status==='All'||status===c.status);
+ const counts={riskAll:matching.length,riskHigh:0,riskMedium:0,riskOther:0};
+ for(const c of matching)counts[riskGroup(c)]++;
+ for(const [id,label] of Object.entries(riskFilters)){
+  write(id,label+' '+counts[id]);
+  $(id).setAttribute('aria-pressed',String(selectedRisk===id));
+ }
+ $('riskOther').hidden=!counts.riskOther&&selectedRisk!=='riskOther';
+ const filtered=matching.filter(c=>selectedRisk==='riskAll'||selectedRisk===riskGroup(c));
  draw('cases',filtered.map(c=>{
  const btn=(a,t,cl='ghost')=>'<button class="'+cl+'" data-case="'+c.id+'" data-action="'+a+'">'+t+'</button>';
  const obs=current.latest[c.host];
+ const risk=c.risk==='SAFE - brand-owned'?'SAFE':c.risk||'Unrated';
+ const tone=risk==='HIGH'?'high':risk==='MEDIUM'?'medium':'';
+ const tag='<span class="risk '+tone+'" title="Latest scan risk">'+safe(risk)+'</span>';
+ const reason=(c.src==='Automatic scan'||c.demo?'At opening · ':'')+c.reason;
  const context=obs?'<p class="dim">'+[obs.brand,obs.ip,obs.registrar,obs.created,obs.ml_prob?('ML '+Math.round(Number(obs.ml_prob)*100)+'%'):''].filter(Boolean).map(safe).join(' · ')+'</p>':'';
  const actions=c.status==='Review'?btn('confirm','Confirm &amp; block','')+btn('dismiss','Dismiss'):
  c.status==='Contained'?(current.dns?btn('probe','Test DNS'):'')+btn('revoke','Revoke block'):btn('reopen','Reopen');
@@ -148,10 +183,10 @@ function renderCases(){
  const feedback=c.status==='Review'||!c.trainable?'':'<div class="buttons feedback">'+
  (c.ml_label==null?btn(kind,'Verify '+kind+' for ML'):
  '<small>ML verified · '+(c.ml_label?'phishing':'genuine')+'</small>'+btn('remove','Remove label'))+'</div>';
- return '<article class="row"><div class="line"><div class="host">'+safe(c.host)+'</div><span class="pill '+safe(c.status)+'">'+safe(c.status)+'</span></div>'+
- '<p class="dim">#'+c.id+' · '+safe(c.src)+' · '+c.reports+(c.reports===1?' report':' reports')+' · '+c.hits+(c.hits===1?' DNS refusal':' DNS refusals')+'</p><p>'+safe(c.reason)+'</p>'+context+'<div class="buttons reviewBtns">'+actions+
+ return '<article class="row"><div class="line"><div class="host">'+safe(c.host)+'</div><div class="line">'+tag+'<span class="pill '+safe(c.status)+'">'+safe(c.status)+'</span></div></div>'+
+ '<p class="dim">#'+c.id+' · '+safe(c.src)+' · '+c.reports+(c.reports===1?' report':' reports')+' · '+c.hits+(c.hits===1?' DNS refusal':' DNS refusals')+'</p><p>'+safe(reason)+'</p>'+context+'<div class="buttons reviewBtns">'+actions+
  '<a href="/api/evidence?host='+encodeURIComponent(c.host)+'">Evidence ↓</a></div>'+result+feedback+'</article>';
- }).join('')||empty('No cases here. Load the demo or submit a domain for review.'));
+ }).join('')||empty(current.cases.length?'No cases match these filters.':'No cases here. Load the demo or submit a domain for review.'));
 }
 function renderLearning(m){
  write('modelName',m.running?'Comparing…':m.active?'Reviewed model':'Original model');
@@ -198,10 +233,10 @@ async function refresh(){
  $('probe').disabled=!v.dns;
  write('demoTitle',v.demo?'Demo  /  '+v.demo_host:'Try a safe, offline demo');
  const test=v.cases.find(c=>c.host===v.demo_host);
- write('demoText',!v.demo?'Use three fictional domains to see how one report becomes a shared rule.':
+ write('demoText',!v.demo?'Try one HIGH and two MEDIUM cases using fictional domains.':
  test?.status==='Contained'?'Test demo DNS to see a refusal. Revoke the block below and test again.':
  test?.status==='Closed'?'Test demo DNS again. The demo domain should resolve. Clear the demo when finished.':
- 'Test demo DNS, confirm the demo case below and test again. Only the confirmed domain should be blocked.');
+ 'Test demo DNS, confirm '+v.demo_host+' in the queue and test again.');
  renderCases();
  renderLearning(v.learning);
  write('groupCount',v.campaigns.length+(v.campaigns.length===1?' group':' groups'));
@@ -210,7 +245,7 @@ async function refresh(){
  }catch(e){if(start!==epoch)return;pill('live','Disconnected',false);$('load').disabled=true;}
 }
 const wrap=fn=>async e=>{e.preventDefault();try{await fn(e);await refresh();}catch(err){notify(err.message);}};
-$('load').onclick=wrap(async()=>{await api({task:'demo',remove:current.demo});$('filter').value='All';lastTest=null;});
+$('load').onclick=wrap(async()=>{await api({task:'demo',remove:current.demo});resetFilters();lastTest=null;});
 async function testDns(host,demo=false){
  lastTest=null;
  renderCases();
@@ -229,7 +264,8 @@ async function testDns(host,demo=false){
 }
 $('probe').onclick=wrap(()=>testDns(current.demo_host,true));
 $('filter').onchange=renderCases;
-$('report').onsubmit=wrap(async()=>{await api({task:'report',host:$('host').value});$('filter').value='All';$('host').value='';notify('Report recorded. The reviewer controls blocking.');});
+for(const id of Object.keys(riskFilters))$(id).onclick=()=>{selectedRisk=id;renderCases();};
+$('report').onsubmit=wrap(async()=>{await api({task:'report',host:$('host').value});resetFilters();$('host').value='';notify('Report recorded. The reviewer controls blocking.');});
 $('cases').addEventListener('click',e=>{ if(e.target.closest('[data-case]')) decide(e); });
 const decide=wrap(async e=>{
  const b=e.target.closest('[data-case]');

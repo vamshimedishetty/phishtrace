@@ -76,12 +76,78 @@ class Cases(unittest.TestCase):
         v=s.view()
         self.assertEqual(len(v['campaigns']),1)
         self.assertEqual(v['campaigns'][0]['domains'],sorted(DEMO_HOSTS[:2]))
-        self.assertEqual(v['alerts'],1)
+        self.assertEqual(v['alerts'],3)
+        self.assertEqual([c['risk'] for c in v['cases'] if c['demo']],['HIGH','MEDIUM','MEDIUM'])
         self.assertEqual(v['hosts'],['keep.test'])
         s.decide(DEMO,'confirm',s.detail(DEMO)['case']['id'])
         s.demo(remove=True)
         self.assertEqual(s.feed()['hosts'],['keep.test'])
         self.assertEqual(s.view()['campaigns'],[])
+        self.assertEqual(s.view()['alerts'],0)
+        self.assertEqual([c['host'] for c in s.view()['cases']],['keep.test'])
+
+    def test_queue_opens_only_high_and_medium_and_preserves_decisions(self):
+        s=self.store
+        rows=[dict(candidate_domain=name+'.example',final_risk=risk,brand_owned=owned)
+              for name,risk,owned in [('first','HIGH','no'),('second','MEDIUM','no'),
+                  ('low','LOW','no'),('safe','SAFE - brand-owned','yes'),('watch','WATCH','no'),
+                  ('owned','MEDIUM','yes'),('owned2','HIGH','yes')]]
+        s.observe('brand.example',rows)
+        s.observe('brand.example',rows)
+        v=s.view()
+        self.assertEqual(v['alerts'],2)
+        self.assertEqual([(c['host'],c['risk'],c['status'],c['reports']) for c in v['cases']],
+            [('first.example','HIGH','Review',1),('second.example','MEDIUM','Review',1)])
+        self.assertEqual(s.feed(),dict(hosts=[],revision=0))
+        self.assertFalse(s.record_dns_refusal('second.example'))
+        high,medium=v['cases']
+        self.assertIn('MEDIUM',medium['reason'])
+        s.decide(high['host'],'dismiss',high['id'])
+        s.decide(medium['host'],'confirm',medium['id'])
+        s.observe('brand.example',rows)
+        self.assertEqual(s.view()['alerts'],0)
+        self.assertEqual(s.decision(high['host']),'Closed')
+        self.assertEqual(s.feed(),dict(hosts=['second.example'],revision=1))
+        self.assertEqual(s.detail(medium['host'])['at_open'][0]['final_risk'],'MEDIUM')
+
+    def test_current_risk_tracks_rescans_and_keeps_initial_evidence(self):
+        s=self.store
+        host='several.example'
+        def scan(brand,risk):
+            s.observe(brand,[dict(candidate_domain=host,final_risk=risk,brand_owned='no')])
+        scan('one.example','MEDIUM')
+        scan('one.example','HIGH')
+        scan('two.example','MEDIUM')
+        view=s.view()
+        self.assertEqual(len(view['cases']),1)
+        self.assertEqual(view['cases'][0]['risk'],'HIGH')
+        self.assertEqual(view['latest'][host]['brand'],'one.example')
+        self.assertEqual(s.detail(host)['at_open'][0]['final_risk'],'MEDIUM')
+        scan('one.example','LOW')
+        self.assertEqual(s.view()['cases'][0]['risk'],'MEDIUM')
+        s.report('manual.example')
+        self.assertIsNone(next(c['risk'] for c in s.view()['cases'] if c['host']=='manual.example'))
+
+    def test_upgrade_queues_saved_medium_results_once(self):
+        s=self.store
+        with s.db(True) as db:
+            # Previous versions saved MEDIUM observations without opening a case.
+            for host,brand,owned in [('sample.example','bank.example','no'),
+                                     ('owned.example','bank.example','yes'),
+                                     (DEMO_HOSTS[1],'riverbank.test','no')]:
+                record=dict(brand=brand,candidate_domain=host,final_risk='MEDIUM',brand_owned=owned)
+                db.execute('INSERT INTO observations VALUES(?,?,?)',(brand,host,json.dumps(record)))
+        upgraded=Store(self.folder.name)
+        self.assertEqual(upgraded.view()['alerts'],2)
+        self.assertEqual(upgraded.feed(),dict(hosts=[],revision=0))
+        self.assertEqual(upgraded.decision('owned.example'),'Unlisted')
+        case=upgraded.detail('sample.example')['case']
+        upgraded.decide(case['host'],'dismiss',case['id'])
+        upgraded.demo(remove=True)
+        reopened=Store(self.folder.name).view()
+        self.assertEqual(reopened['alerts'],0)
+        self.assertEqual([(c['host'],c['status'],c['reports']) for c in reopened['cases']],
+                         [('sample.example','Closed',1)])
 
     def test_weak_evidence_ignored(self):
         both={'brand':'demo.test','dns_status':'ALIVE','ip':'192.0.2.7','registrar':'Registrar','created':'2026-04-18'}

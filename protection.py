@@ -15,6 +15,10 @@ DEMO = "verify.riverbank.test"
 DEMO_HOSTS = (DEMO, "login.riverbank.test", "help.riverbank.test")
 DEMO_BRAND = "riverbank.test"
 MAX_RULES = 500
+MAX_REVIEW = 3000
+QUEUE_RISKS = ('HIGH', 'MEDIUM')
+RISK_ORDER = {risk: i for i, risk in enumerate((*QUEUE_RISKS, 'LOW', 'WATCH', 'SAFE - brand-owned'))}
+STATUS_ORDER = {'Review': 0, 'Contained': 1, 'Closed': 2}
 LABEL = re.compile(r'[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?')
 
 
@@ -37,6 +41,21 @@ def clean_ip(value):
         return str(ipaddress.ip_address(value))
     except ValueError:
         return ''
+
+
+def risk_priority(risk):
+    return RISK_ORDER.get(risk, len(RISK_ORDER))
+
+
+def strongest_by_host(observations):
+    """Keep the risk and the supporting details from the same brand's latest scan."""
+    evidence = {}
+    for item in observations:
+        host = item['candidate_domain']
+        previous = evidence.get(host)
+        if previous is None or risk_priority(item.get('final_risk')) < risk_priority(previous.get('final_risk')):
+            evidence[host] = item
+    return evidence
 
 
 def can_label(host):
@@ -106,6 +125,7 @@ class Store:
             for k,v in [('revision','0'),('pair',secrets.token_urlsafe(32)),
                         ('ml_version',''), ('ml_last','{}')]:
                 db.execute("INSERT OR IGNORE INTO meta VALUES(?,?)",(k,v))
+            self._queue_saved_findings(db)
 
     @contextmanager
     def db(self, write=False):
@@ -157,7 +177,7 @@ class Store:
             self._log(db,host,'Report added',source+' · '+reason+' · decision unchanged')
             return case['id']
         count = db.execute("SELECT count(*) FROM cases WHERE status='Review'").fetchone()[0]
-        if count >= 3000:
+        if count >= MAX_REVIEW:
             raise ValueError("Review queue full. Close old cases first.")
         cur = db.execute("""INSERT INTO cases(host,status,src,reason,created,updated,reports,demo)
                           VALUES(?,'Review',?,?,?,?,1,?)""", (host,source,reason,now,now,int(demo)))
@@ -288,6 +308,27 @@ class Store:
             db.execute("DELETE FROM peers WHERE stamp<?",(int(time.time())-86400*7,))
             return feed
 
+    def _queue_finding(self, db, item, demo=False):
+        risk = item.get('final_risk')
+        owned = str(item.get('brand_owned', '')).strip().lower() in ('yes', 'true', '1')
+        if risk in QUEUE_RISKS and not owned:
+            return self._report(db, item['candidate_domain'], 'Demo' if demo else 'Automatic scan',
+                                f"{risk} scan result for {item['brand']} · evidence needs review", demo)
+
+    def _queue_saved_findings(self, db):
+        """Include previously saved MEDIUM findings, even without a source CSV."""
+        slots = MAX_REVIEW - db.execute("SELECT count(*) FROM cases WHERE status='Review'").fetchone()[0]
+        pending = db.execute("""SELECT o.record FROM observations o
+            WHERE NOT EXISTS (SELECT 1 FROM cases c WHERE c.host=o.host)
+            ORDER BY o.brand,o.host""")
+        candidates = (json.loads(row['record']) for row in pending)
+        for host, item in strongest_by_host(candidates).items():
+            if slots <= 0:
+                break
+            demo = item['brand'] == DEMO_BRAND and host in DEMO_HOSTS
+            if self._queue_finding(db, item, demo):
+                slots -= 1
+
     def _observe(self, db, brand, rows, demo=False):
         db.execute("DELETE FROM observations WHERE brand=?", (brand,))
         for r in rows:
@@ -301,9 +342,7 @@ class Store:
             item.update(brand=brand,candidate_domain=host)
             db.execute("INSERT OR REPLACE INTO observations VALUES(?,?,?)",
                        (brand,host,json.dumps(item)))
-            if item['final_risk']=='HIGH' and item['brand_owned']!='yes':
-                self._report(db,host,'Demo' if demo else 'Automatic scan',
-                             'HIGH scan result for '+brand+' · evidence needs review',demo)
+            self._queue_finding(db,item,demo)
 
     def observe(self, brand, rows):
         with self.db(True) as db:
@@ -342,13 +381,20 @@ class Store:
 
     def view(self):
         with self.db() as db:
-            runs = [json.loads(r[0]) for r in db.execute("SELECT record FROM observations")]
-            evidence={r['candidate_domain']:r for r in runs}
+            runs = [json.loads(r[0]) for r in db.execute("SELECT record FROM observations ORDER BY brand,host")]
+            evidence = strongest_by_host(runs)
+            cases = []
+            for row in db.execute("""
+                    SELECT c.*,coalesce(h.amount,0) AS hits,m.label AS ml_label FROM cases c
+                    LEFT JOIN hits h USING(host) LEFT JOIN ml_labels m USING(host)
+                    ORDER BY c.updated DESC,c.id DESC"""):
+                host = row['host']
+                cases.append(dict(row, risk=evidence.get(host, {}).get('final_risk') or None,
+                                  trainable=not row['demo'] and can_label(host)))
+            cases.sort(key=lambda c: (STATUS_ORDER[c['status']],
+                                      risk_priority(c['risk']) if c['status']=='Review' else 0))
             last=db.execute("SELECT host,stamp FROM hits ORDER BY stamp DESC LIMIT 1").fetchone()
-            return dict(self._feed(db),latest=evidence,cases=[dict(r, trainable=not r['demo'] and can_label(r['host'])) for r in db.execute(
-                """SELECT c.*,coalesce(h.amount,0) AS hits,m.label AS ml_label FROM cases c
-                 LEFT JOIN hits h USING(host) LEFT JOIN ml_labels m USING(host)
-                 ORDER BY CASE c.status WHEN 'Review' THEN 0 WHEN 'Contained' THEN 1 ELSE 2 END, c.updated DESC, c.id DESC""")],
+            return dict(self._feed(db),latest=evidence,cases=cases,
                 alerts=db.execute("SELECT count(*) FROM alerts").fetchone()[0],
                 campaigns=campaign_groups(runs),
                 demo=any(r['brand']==DEMO_BRAND for r in runs),

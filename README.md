@@ -18,6 +18,8 @@ The scanner checks DNS, WHOIS and URL patterns without visiting candidate sites.
 
 Open [Protection](http://127.0.0.1:8090/protection) for incident review, possible campaigns, paired browser rules and the lab DNS filter. Read the [quick demo and pairing guide](PROTECTION.md). Press **Load demo** to try it without a live scan. The dashboard and client feed listen on loopback only. Your system DNS settings stay unchanged.
 
+HIGH and MEDIUM findings open review cases unless marked as brand-owned. [Filter the incident queue](PROTECTION.md#review-high-and-medium-findings) by risk and status. Only reviewer confirmation publishes a block.
+
 ### Continuous ML
 
 In **Protection**, verify genuine or phishing labels after reviewing real cases. After 10 new verified hosts, PhishTrace trains a candidate Random Forest locally. **Compare now** runs a smaller batch. The app switches only when F1 improves without a regression in accuracy, precision, recall or false positive rate. The [learning guide](PROTECTION.md#continuous-ml) explains how to review a label, read the comparison and restore the original model.
