@@ -39,6 +39,13 @@ def clean_ip(value):
         return ''
 
 
+def can_label(host):
+    """Reserved demonstration names must never become training examples."""
+    return not (host.endswith(('.test', '.invalid', '.example', '.onion'))
+                or any(host == domain or host.endswith('.' + domain)
+                       for domain in ('example.org', 'example.net', 'example.com')))
+
+
 def campaign_groups(rows):
     """Do not join on shared hosting, a registrar or brand similarity alone."""
     by_ip = defaultdict(list)
@@ -92,8 +99,12 @@ class Store:
                   host TEXT PRIMARY KEY, amount INTEGER, stamp INTEGER);
                 CREATE TABLE IF NOT EXISTS alerts(
                   host TEXT PRIMARY KEY, stamp INTEGER, reason TEXT);
+                CREATE TABLE IF NOT EXISTS ml_labels(
+                  host TEXT PRIMARY KEY, label INTEGER NOT NULL CHECK(label IN (0,1)),
+                  compared INTEGER DEFAULT 0, applied INTEGER DEFAULT 0);
             """)
-            for k,v in [('revision','0'),('pair',secrets.token_urlsafe(32))]:
+            for k,v in [('revision','0'),('pair',secrets.token_urlsafe(32)),
+                        ('ml_version',''), ('ml_last','{}')]:
                 db.execute("INSERT OR IGNORE INTO meta VALUES(?,?)",(k,v))
 
     @contextmanager
@@ -185,8 +196,40 @@ class Store:
                 db.execute("INSERT OR REPLACE INTO alerts VALUES(?,?,?)",(host,int(time.time()),detail))
             else:
                 db.execute("DELETE FROM alerts WHERE host=?",(host,))
+            self._forget_label(db, host)
             db.execute("UPDATE cases SET status=?,updated=? WHERE host=?",(after,int(time.time()),host))
             self._log(db,host,after,detail)
+
+    def restore_model(self, db):
+        db.execute("UPDATE meta SET v='' WHERE k='ml_version'")
+        db.execute("UPDATE ml_labels SET applied=0")
+        self._log(db, 'local', 'Original model restored', 'Using phishtrace_model.pkl.')
+
+    def _forget_label(self, db, host):
+        row = db.execute("SELECT applied FROM ml_labels WHERE host=?", (host,)).fetchone()
+        if row:
+            db.execute("DELETE FROM ml_labels WHERE host=?", (host,))
+            self._log(db, host, 'ML label removed', 'Excluded from future training.')
+            if row['applied']:
+                self.restore_model(db)
+                db.execute("UPDATE ml_labels SET compared=0")
+
+    def label(self, host, expected, verdict):
+        """Only an explicit local verification can add one label per resolved case."""
+        host = hostname(host)
+        with self.db(True) as db:
+            case = db.execute("SELECT * FROM cases WHERE host=?", (host,)).fetchone()
+            if not case or case['id'] != expected or case['demo'] or not can_label(host):
+                raise ValueError("Choose a real, reviewed case. Demo hosts are excluded.")
+            if verdict == 'remove':
+                self._forget_label(db, host)
+                return
+            if verdict != {'Contained':'phishing','Closed':'genuine'}.get(case['status']) or not verdict:
+                raise ValueError("Verify a confirmed block as phishing or a closed case as genuine.")
+            added = db.execute("INSERT OR IGNORE INTO ml_labels(host,label) VALUES(?,?)",
+                               (host, int(verdict == 'phishing')))
+            if added.rowcount:
+                self._log(db, host, 'Verified for ML', 'Reviewer verified as ' + verdict + '.')
 
     def decision(self,host):
         try:
@@ -285,8 +328,9 @@ class Store:
         with self.db() as db:
             runs = [json.loads(r[0]) for r in db.execute("SELECT record FROM observations")]
             evidence={r['candidate_domain']:r for r in runs}
-            return dict(self._feed(db),latest=evidence,cases=[dict(r) for r in db.execute(
-                """SELECT c.*,coalesce(h.amount,0) AS hits FROM cases c LEFT JOIN hits h USING(host)
+            return dict(self._feed(db),latest=evidence,cases=[dict(r, trainable=not r['demo'] and can_label(r['host'])) for r in db.execute(
+                """SELECT c.*,coalesce(h.amount,0) AS hits,m.label AS ml_label FROM cases c
+                 LEFT JOIN hits h USING(host) LEFT JOIN ml_labels m USING(host)
                  ORDER BY CASE c.status WHEN 'Review' THEN 0 WHEN 'Contained' THEN 1 ELSE 2 END, c.updated DESC, c.id DESC""")],
                 alerts=db.execute("SELECT count(*) FROM alerts").fetchone()[0],
                 campaigns=campaign_groups(runs),

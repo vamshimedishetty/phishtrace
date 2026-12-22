@@ -41,6 +41,22 @@ The Chromium build uses the same rules. In chrome://extensions enable Developer 
 
 **Human review matters.** The queue cannot confirm cases by vote count or ML score. Review evidence before blocking. Dismiss a false alarm or reopen it for a new review. A repeated report on an already closed case adds an event without automatically overriding the reviewer. Takedown drafts are available in Results. Nothing is sent to a registrar automatically. A local block cannot take a site offline.
 
+## Continuous ML
+
+Keep your trusted `phishtrace_model.pkl` and the original `Phishing_Legitimate_full.csv` next to `webapp.py`. The existing Python dependencies are sufficient. If the CSV is missing, you can still score links with the existing model and save verified labels.
+
+1. Open **Protection** and review a case in the incident queue. You can also submit a hostname from **Email & SMS** using **Request review** and then **Report domain**.
+2. For a confirmed phishing site, choose **Confirm & block** and then **Verify phishing for ML**. For a verified false positive, choose **Dismiss** and then **Verify genuine for ML**. Leave uncertain cases unlabelled. A block or dismissal alone adds no training data.
+3. The **Continuous ML** panel counts one label per hostname. Training runs in the background after 10 new verified hosts. To compare sooner, select **Compare now** after at least one new label. Keep the app running during the comparison.
+4. Read the last comparison in the panel. A candidate replaces the active model only if F1 increases, accuracy, precision and recall hold or rise, and the false positive rate holds or falls. Changes apply to new web requests and CLI scans. An ongoing scan keeps the model it started with.
+5. To correct feedback, use **Remove label**. Reopening a dismissed case or revoking a block also removes its label. If the active forest used that label, PhishTrace switches back to the original. **Restore original** switches back manually and keeps the verified labels.
+
+The local database stores labels for exact hosts. Training uses an HTTPS address built from each hostname. It excludes message bodies, senders, paths, query strings, demo cases and unverified reports. A hostname label can be misleading on shared hosting. Leave it unlabelled if only a specific page was compromised. The paired browser API cannot set labels or select a model. Model changes never add block rules.
+
+Each comparison replicates the original stratified 80/20 split with seed 42, adds verified examples to the 8,000 training rows and fits a 100-tree Random Forest on the same 26 features. Both classifiers use the same validation rows. Rows whose feature values match training examples are excluded. The panel shows the remaining count. The original 91.05% benchmark used the full 2,000-row test split. The panel reuses a validation set for model selection, so its scores cannot establish future accuracy. Use a fresh independent dataset to measure performance before making new accuracy claims.
+
+The original CSV and model are never overwritten. The app saves selected models under `state/` and records the active version in SQLite. Keep the entire state folder private. Use only a trusted local model trained with the original split.
+
 ## Use two devices in an authorised lab
 
 The dashboard listens only on 127.0.0.1 port 8090. The paired-client service has its own loopback port 8091 and key. Test two independent browser profiles on the Kali machine first. To use a second machine with an existing authorised SSH connection to Kali, forward only the client port from that machine. Replace username and kali-host with your own details.
@@ -67,7 +83,7 @@ A managed lab resolver that supports a custom upstream port can forward queries 
 
 - The app stores incidents and the pairing key in state/protection.sqlite3. Local scan CSVs and text reports remain in the project directory. Only reviewed hosts, rule revisions and sync metadata are exchanged with paired clients. Members can explicitly submit hostnames.
 - Email & SMS sends pasted links and messages to the local app. The message rules focus on English. A low score cannot establish safety. The original JSON endpoint /api/check?domain=example.test includes the new blocked and protection fields alongside the ML score.
-- Keep your local phishtrace_model.pkl in the project folder. It supplies the ML score. The dashboard, demo and client rules also work before training, with ML-dependent features unavailable until the model is present and the app restarts.
+- Keep your local phishtrace_model.pkl in the project folder. The dashboard, demo and client rules also work before training. The next scoring request picks up the model once it is present.
 - The repository excludes the training dataset and local results. Reported benchmark accuracy measures the supplied dataset, not live coverage.
 - Run the offline tests from the project directory with the command below. The two JavaScript tests use Node 20+ when installed. In a clean checkout without the private model file, the model check is skipped and HTTP tests use a fixed score. The JavaScript tests exercise dashboard logic and extension rules with simulated browser interfaces and a real local Python server. They do not require installing an extension.
 

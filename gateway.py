@@ -6,6 +6,7 @@ import threading
 import time
 from protection import DEMO, hostname
 from resolver import Resolver
+from learning import Learning
 
 
 def body_json(handler, limit=4096):
@@ -63,6 +64,7 @@ class FeedHandler(BaseHTTPRequestHandler):
 class Hub:
     def __init__(self,store):
         self.store=store
+        self.learning=Learning(store)
         self.feed=None
         self.dns=None
         self.errors=[]
@@ -80,13 +82,14 @@ class Hub:
             self.dns=Resolver(self.store,dns_port,interface,upstream)
         except (ValueError,OSError) as exc:
             self.errors.append(f'DNS unavailable. {exc}')
+        self.learning.start(automatic=True)
         return self
 
     def view(self):
         return dict(self.store.view(),dns='%s:%s'%self.dns.address if self.dns else None,
                     upstream=bool(self.dns and self.dns.engine.upstream),
                     feed_port=self.feed.server_port if self.feed else None,errors=self.errors,
-                    demo_host=DEMO)
+                    demo_host=DEMO, learning=self.learning.status())
 
     def action(self,d):
         task=d.get('task')
@@ -98,6 +101,14 @@ class Hub:
             self.store.report(d.get('host'))
         elif task=='decision':
             self.store.decide(d.get('host'),d.get('action'),d.get('id'))
+        elif task=='label':
+            self.store.label(d.get('host'),d.get('id'),d.get('label'))
+            if d.get('label') != 'remove':
+                self.learning.start(automatic=True)
+        elif task=='compare':
+            self.learning.start()
+        elif task=='restore':
+            self.learning.restore()
         elif task=='demo':
             self.store.demo(d.get('remove') is True)
         elif task=='probe':

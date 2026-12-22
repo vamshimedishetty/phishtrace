@@ -247,6 +247,23 @@ class HTTP(unittest.TestCase):
         self.action(task='rotate')
         self.assertEqual(request(self.feed,'/v1/sync',{},self.key)[0],401)
 
+    def test_learning_is_local_only(self):
+        host='reviewed.offline'
+        self.action(task='report',host=host)
+        n=app.STORE.detail(host)['case']['id']
+        self.action(task='decision',host=host,id=n,action='confirm')
+        label=dict(task='label',host=host,id=n,label='phishing')
+        self.assertEqual(request(self.port,'/api/protection',label)[0],403)
+        self.assertEqual(request(self.feed,'/api/protection',label,self.key)[0],404)
+        self.assertEqual(app.HUB.learning.status()['verified'],0)
+        self.action(**label)
+        info=json.loads(request(self.port,'/api/protection')[1])
+        self.assertEqual(info['learning']['phishing'],1)
+        feed=json.loads(request(self.feed,'/v1/sync',{'client':'9'*16,'kind':'Browser','revision':-1},self.key)[1])
+        self.assertEqual(set(feed),{'revision','hosts'})
+        self.action(task='decision',host=host,id=n,action='revoke')
+        self.assertEqual(app.HUB.learning.status()['verified'],0)
+
     def test_automatic_incident_and_exports(self):
         brand='river.test'
         app.RUNS[brand]={'running':True,'done':0,'total':0,'log':[]}

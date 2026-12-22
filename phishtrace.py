@@ -21,6 +21,9 @@ import csv
 import os
 import re
 import time
+from pathlib import Path
+from contextlib import closing
+import sqlite3
 from datetime import datetime, timezone
 from urllib.parse import urlparse
 
@@ -174,11 +177,23 @@ def extract_features(url, brand_name):
         "EmbeddedBrandName": 1 if brand_name and (brand_name in subdomain or brand_name in path) else 0,
     }
 
-def load_model():
+def model_path(base=None, state=None):
+    """Resolve the same local model in CLI scans and web requests."""
+    base = Path(base or Path(__file__).resolve().parent)
+    state = Path(state or os.environ.get('PHISHTRACE_STATE', base / 'state'))
+    database = state / 'protection.sqlite3'
+    if database.is_file():
+        with closing(sqlite3.connect(database, timeout=8)) as db:
+            row = db.execute("SELECT v FROM meta WHERE k='ml_version'").fetchone()
+        if row and re.fullmatch('[0-9a-f]{32}', row[0]):
+            return state / ('reviewed-' + row[0] + '.pkl')
+    return base / 'phishtrace_model.pkl'
+
+
+def load_model(filename=None):
     """Load the locally trained model from this installation, never from a request."""
     import joblib
-    filename = os.path.join(os.path.dirname(os.path.abspath(__file__)), "phishtrace_model.pkl")
-    bundle = joblib.load(filename)
+    bundle = joblib.load(filename or model_path())
     return bundle["model"], bundle["features"]
 
 def ml_score(model, features_order, url, brand_name):

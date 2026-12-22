@@ -18,6 +18,10 @@ The scanner checks DNS, WHOIS and URL patterns without visiting candidate sites.
 
 Open [Protection](http://127.0.0.1:8090/protection) for incident review, possible campaigns, paired browser rules and the lab DNS filter. Read the [quick demo and pairing guide](PROTECTION.md). Press **Load demo** to try it without a live scan. The dashboard and client feed listen on loopback only. Your system DNS settings stay unchanged.
 
+### Continuous ML
+
+In **Protection**, verify genuine or phishing labels after reviewing real cases. After 10 new verified hosts, PhishTrace trains a candidate Random Forest locally. **Compare now** runs a smaller batch. The app switches only when F1 improves without a regression in accuracy, precision, recall or false positive rate. The [learning guide](PROTECTION.md#continuous-ml) explains how to review a label, read the comparison and restore the original model.
+
 ### Existing Kali checkout
 
 Stop the old process with Ctrl+C. After pulling the update, run the usual commands.
@@ -29,6 +33,16 @@ python3 webapp.py
 ```
 
 Keep your existing locally trained model and saved scans in the project directory. Only load model files you trained or trust.
+
+If you keep the Git checkout in `~/phishtrace/repo-v71` and run a separate copy in `~/phishtrace`, stop the running app and use the following commands to update the application files. They leave the model, dataset, virtual environment and saved cases in place.
+
+```bash
+cd ~/phishtrace &&
+git -C repo-v71 pull --ff-only origin main &&
+cp -a --backup=numbered repo-v71/{webapp.py,phishtrace.py,protection.py,gateway.py,resolver.py,learning.py,console.html,extension,start.sh,PROTECTION.md} . &&
+source venv/bin/activate &&
+python3 webapp.py --open
+```
 
 ## ML model
 
@@ -50,6 +64,7 @@ CLI scan: `python3 phishtrace.py icicibank.com`
 ## Files
 
 - `protection.py` — incident review, campaign matching and versioned blocklist
+- `learning.py` — local retraining, validation and model selection
 - `gateway.py` and `resolver.py` — paired-client API and DNS proxy
 - `extension/` — Firefox and Chromium extensions
 

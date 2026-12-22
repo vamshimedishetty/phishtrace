@@ -41,6 +41,15 @@
 #hub #activity{max-height:335px;overflow:auto}
 #hub .reviewBtns{margin-top:9px}
 #hub .reviewBtns a{font-size:12.5px;margin-left:3px}
+#hub .feedback{margin-top:10px}
+#hub .feedback button{padding:5px 9px;min-height:29px;font-size:12px}
+#hub #learning{overflow-wrap:anywhere}
+#hub #learning progress{display:block;width:100%;height:8px;accent-color:var(--mint);margin:9px 0 6px}
+#hub #learning table{min-width:0;width:100%;margin-top:8px;table-layout:auto}
+#hub #learning th,#hub #learning td{position:static;font-size:12px;padding:6px;text-align:right;white-space:normal;font-variant-numeric:tabular-nums}
+#hub #learning th:first-child,#hub #learning td:first-child{text-align:left}
+#hub #learning .buttons{margin-top:12px}
+#hub #learning [hidden]{display:none}
 @media(max-width:880px){#hub .split{grid-template-columns:1fr}#hub .kpis{grid-template-columns:1fr 1fr;gap:9px}#hub .kpi{padding:12px}#hub .kpi b{font-size:25px}}
 @media(max-width:540px){#hub .label{font-size:10px}#hub .panel,#hub .demo{padding:14px}#hub .demo .buttons{width:100%}#hub h2{font-size:24px}#hub .icon{display:none}#hub .kpis{margin:12px 0}#hub .split{grid-template-columns:minmax(0,1fr)}}
 </style>
@@ -85,6 +94,22 @@
 <input id="feedKey" readonly aria-label="Pairing key" hidden>
 <p class="dim">Keep this key private. Paired browsers can submit reports and read approved rules. Offline browsers keep their last rules until sync or unpairing.</p></details>
 </div></section>
+<section class="panel" id="learning">
+<div class="line"><h3>Continuous ML</h3><span class="pill" id="modelName">Local model</span></div>
+<p class="dim">After reviewing a case, verify its label in the incident queue. Only verified hosts enter training. Demo cases are excluded.</p>
+<div class="row">
+<b id="mlCounts">No verified cases yet</b>
+<progress id="mlProgress" aria-label="Verified cases in next training batch" max="10" value="0"></progress>
+<p class="dim" id="mlPending"></p>
+<p class="notice" id="mlWarning" hidden></p>
+<div class="buttons">
+<button id="compare" disabled>Compare now</button>
+<button id="restore" class="ghost" hidden>Restore original</button>
+</div>
+<p class="dim">A new forest needs a higher F1 score, with no drop in accuracy, precision or recall and no rise in false positives.</p>
+</div>
+<div id="mlReport"></div>
+</section>
 <section class="panel"><div class="line"><h3>Activity</h3><span class="dim">Local time</span></div><div id="activity"></div></section>
 </div></div>
 </section>
@@ -113,10 +138,36 @@ function renderCases(){
  const context=obs?'<p class="dim">'+[obs.brand,obs.ip,obs.registrar,obs.created,obs.ml_prob?('ML '+Math.round(Number(obs.ml_prob)*100)+'%'):''].filter(Boolean).map(safe).join(' · ')+'</p>':'';
  const actions=c.status==='Review'?btn('confirm','Confirm &amp; block','')+btn('dismiss','Dismiss'):
  c.status==='Contained'?btn('revoke','Revoke block'):btn('reopen','Reopen');
+ const kind=c.status==='Contained'?'phishing':'genuine';
+ const feedback=c.status==='Review'||!c.trainable?'':'<div class="buttons feedback">'+
+ (c.ml_label==null?btn(kind,'Verify '+kind+' for ML'):
+ '<small>ML verified · '+(c.ml_label?'phishing':'genuine')+'</small>'+btn('remove','Remove label'))+'</div>';
  return '<article class="row"><div class="line"><div class="host">'+safe(c.host)+'</div><span class="pill '+safe(c.status)+'">'+safe(c.status)+'</span></div>'+
  '<p class="dim">#'+c.id+' · '+safe(c.src)+' · '+c.reports+(c.reports===1?' report':' reports')+' · '+c.hits+' DNS refusals</p><p>'+safe(c.reason)+'</p>'+context+'<div class="buttons reviewBtns">'+actions+
- '<a href="/api/evidence?host='+encodeURIComponent(c.host)+'">Evidence ↓</a></div></article>';
+ '<a href="/api/evidence?host='+encodeURIComponent(c.host)+'">Evidence ↓</a></div>'+feedback+'</article>';
  }).join('')||empty('No cases here. Load the demo or submit a domain for review.'));
+}
+function renderLearning(m){
+ write('modelName',m.running?'Comparing…':m.active?'Reviewed model':'Original model');
+ write('mlCounts',m.phishing+' phishing · '+m.genuine+' genuine');
+ $('mlProgress').max=m.batch;
+ $('mlProgress').value=Math.min(m.pending,m.batch);
+ write('mlPending',m.running?'Training locally. Scoring stays available.':
+   m.pending+' new verified · Auto-compare at '+m.batch+'. Compare sooner with one or more new labels.');
+ const warning=m.missing.length?'Training needs '+m.missing.join(' and ')+' in the project folder.':m.error;
+ $('mlWarning').hidden=!warning;
+ write('mlWarning',warning);
+ $('compare').disabled=m.running||!m.pending||m.missing.length>0;
+ $('restore').hidden=!m.active;
+ $('restore').disabled=m.running;
+ const r=m.last;
+ if(!r.stamp){draw('mlReport','');return;}
+ const pct=v=>(v*100).toFixed(2)+'%';
+ const names={accuracy:'Accuracy',precision:'Precision',recall:'Recall',f1:'F1',fpr:'False positive rate'};
+ const rows=Object.entries(names).map(([k,name])=>'<tr><td>'+name+'</td><td>'+pct(r.before[k])+'</td><td>'+pct(r.after[k])+'</td></tr>').join('');
+ draw('mlReport','<div class="row"><b>Last comparison · '+(r.accepted?'Updated':'Kept previous model')+'</b>'+
+  '<p class="dim">'+safe(new Date(r.stamp*1000).toLocaleString())+' · '+r.verified+' verified hosts · '+r.validation+' validation rows</p>'+
+  '<table aria-label="Last model comparison"><thead><tr><th>Metric</th><th>Previous</th><th>Candidate</th></tr></thead><tbody>'+rows+'</tbody></table></div>');
 }
 async function refresh(){
  const start=++epoch;
@@ -143,6 +194,7 @@ async function refresh(){
  test?.status==='Closed'?'Test DNS again. The demo domain should resolve. Clear the demo when finished.':
  'Test DNS, confirm the demo case below and test again. Only the confirmed domain should be blocked.');
  renderCases();
+ renderLearning(v.learning);
  write('groupCount',v.campaigns.length+(v.campaigns.length===1?' group':' groups'));
  draw('campaigns',v.campaigns.map(g=>'<div class="row"><div class="line"><b>'+safe(g.brand)+'</b><small class="mono">#'+safe(g.group)+'</small></div><div class="links">'+g.domains.map(d=>'<p class="host">'+safe(d)+' · <a href="/protection?host='+encodeURIComponent(d)+'">Review</a></p>').join('')+'</div><p class="dim">'+safe(g.ip)+' · '+safe(g.registrar)+' · '+safe(g.day)+'</p></div>').join('')||empty('No matching groups in the latest saved scans.'));
  draw('activity',v.events.map(e=>'<div class="row log"><small>'+new Date(e.stamp*1000).toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'})+'</small><div><b>'+safe(e.action)+'</b><p class="host">'+safe(e.host)+'</p><small>'+safe(e.detail)+'</small></div></div>').join('')||empty('New reports and decisions will appear here.'));
@@ -159,11 +211,21 @@ const decide=wrap(async e=>{
  if(!b)return;
  const c=current.cases.find(c=>c.id===Number(b.dataset.case));
  const action=b.dataset.action;
+ if(['phishing','genuine','remove'].includes(action)){
+  const question=action==='remove'?'Remove this label? An active model trained on it will revert to the original.':
+   'Have you independently verified '+c.host+' as '+action+'? This adds the host to local training.';
+  if(!confirm(question))return;
+  await api({task:'label',label:action,host:c.host,id:c.id});
+  notify(action==='remove'?'Training label removed.':'Verified label saved locally.');
+  return;
+ }
  if(action==='confirm'&&!confirm('Confirm the evidence for '+c.host+'? This will publish the exact host to paired clients and DNS.'))return;
  await api({task:'decision',action,host:c.host,id:c.id});
  if(c.host===current.demo_host)$('answer').hidden=true;
  notify({confirm:'Rule published. Paired clients apply it on sync.',dismiss:'Report dismissed.',revoke:'Block revoked. Paired clients remove it on sync.',reopen:'Case reopened.'}[action]);
 });
+$('compare').onclick=wrap(async()=>{await api({task:'compare'});notify('Comparing models locally.');});
+$('restore').onclick=wrap(async()=>{if(confirm('Restore the original model? Verified labels will be kept.')){await api({task:'restore'});notify('Original model restored.');}});
 $('copy').onclick=wrap(async()=>{const {key}=await api({task:'pair'});try{await navigator.clipboard.writeText(key);notify('Pairing key copied. Paste it in the extension.');}catch(e){$('feedKey').value=key;$('feedKey').hidden=false;$('feedKey').select();}});
 $('rotate').onclick=wrap(async()=>{if(confirm('Disconnect all clients? Old rules stay on offline browsers until they pair or unpair.')){await api({task:'rotate'});$('feedKey').value='';$('feedKey').hidden=true;notify('New key created. Pair clients again.');}});
 $('host').value=new URLSearchParams(location.search).get('host')||'';

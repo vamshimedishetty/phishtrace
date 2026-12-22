@@ -466,12 +466,17 @@ def get_model():
 
 
 def _load_once():
-    if MODEL["model"] is None and MODEL["error"] is None:
-        try:
-            m, f = pt.load_model()
-            MODEL["model"], MODEL["features"] = m, f
-        except Exception as e:
-            MODEL["error"] = str(e)
+    # A scan holds its own model reference. New requests pick up a promoted
+    # version or a rollback without restarting the server.
+    try:
+        path = HUB.learning.source()
+        info = path.stat()
+        key = (path, info.st_ino, info.st_mtime_ns)
+        if MODEL.get("key") != key:
+            m, f = pt.load_model(path)
+            MODEL.update(key=key, model=m, features=f, error=None)
+    except Exception as e:
+        MODEL.update(key=None, model=None, features=None, error=str(e))
     return MODEL["model"], MODEL["features"], MODEL["error"]
 
 def ml_percent(prob):
