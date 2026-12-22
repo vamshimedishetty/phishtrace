@@ -1,6 +1,14 @@
 // Mock only extension APIs. Send the real extension's synchronization messages to the local test server.
 const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/strict'),path=require('node:path');
 const cfg=JSON.parse(fs.readFileSync(0,'utf8'));
+const firefoxDir=path.join(__dirname,'../extension/firefox');
+const manifest=JSON.parse(fs.readFileSync(path.join(firefoxDir,'manifest.json'),'utf8'));
+assert.equal(manifest.browser_specific_settings.gecko.strict_min_version,'128.0');
+assert(manifest.permissions.includes('declarativeNetRequest'));
+// Firefox 128–132 needs an enabled static ruleset for reliable dynamic rule updates.
+const bootstrap=manifest.declarative_net_request.rule_resources.find(rule=>rule.enabled);
+assert(bootstrap,'Missing Firefox compatibility ruleset');
+assert.deepEqual(JSON.parse(fs.readFileSync(path.join(firefoxDir,bootstrap.path),'utf8')),[]);
 function client(name){
   const state={}, change=()=>{}, listener={addListener:change};
   let rules=[];
